@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/model"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/kilocode"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/tlsfingerprint"
 )
@@ -173,7 +174,7 @@ func (s *TLSFingerprintProfileService) getRandomProfile() *tlsfingerprint.Profil
 // 逻辑：
 //  1. 未启用 TLS 指纹 → 返回 nil（不伪装）
 //  2. 启用 + 绑定了 profile_id → 从缓存查找对应 profile
-//  3. 启用 + 未绑定或找不到 → 返回空 Profile（使用代码内置默认值）
+//  3. 启用 + 未绑定或找不到 → 平台相关内置兜底（Volcengine→内置 Kilo 指纹，其它→通用 Node 默认）
 func (s *TLSFingerprintProfileService) ResolveTLSProfile(account *Account) *tlsfingerprint.Profile {
 	if account == nil || !account.IsTLSFingerprintEnabled() {
 		return nil
@@ -190,7 +191,22 @@ func (s *TLSFingerprintProfileService) ResolveTLSProfile(account *Account) *tlsf
 			return p
 		}
 	}
-	// TLS 启用但无绑定 profile → 空 Profile → dialer 使用内置默认值
+	// TLS 启用但无可用绑定 profile → 平台相关内置兜底。
+	return defaultTLSProfileFor(account)
+}
+
+// defaultTLSProfileFor 返回「TLS 开启但未绑定/查不到 DB profile」时的内置兜底指纹。
+//
+// Volcengine 伪装 Kilo Code，必须回退到内置 Kilo(Bun 1.3.14)指纹（kilocode.TLSProfile），
+// 绝不静默退化到 tlsfingerprint 包通用的默认（采自 Claude Code/Node.js，JA3 44f88fca）——
+// 即便 migration 151/152 未应用、前端按名绑定静默失败，伪装目标也不会跑偏。
+//
+// 其它启用 TLS 的平台(Anthropic OAuth/SetupToken)沿用通用 Node 默认：返回仅含 Name
+// 的空 Profile，dialer 会用其 default* 内置值填充。
+func defaultTLSProfileFor(account *Account) *tlsfingerprint.Profile {
+	if account.IsVolcengine() {
+		return kilocode.TLSProfile()
+	}
 	return &tlsfingerprint.Profile{Name: "Built-in Default (Node.js 24.x)"}
 }
 

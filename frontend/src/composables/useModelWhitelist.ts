@@ -81,6 +81,20 @@ const antigravityModels = [
   'tab_flash_lite_preview'
 ]
 
+// 火山方舟 (Volcengine Ark) Agent/Coding Plan 支持的模型
+// 需与后端 domain.VolcengineSupportedModels 保持一致。
+const volcengineModels = [
+  'doubao-seed-2.0-code',
+  'doubao-seed-2.0-pro',
+  'doubao-seed-2.0-lite',
+  'doubao-seed-2.0-mini',
+  'minimax-m3',
+  'deepseek-v4-flash',
+  'deepseek-v4-pro',
+  'glm-5.1',
+  'kimi-k2.6'
+]
+
 // 智谱 GLM
 const zhipuModels = [
   'glm-4', 'glm-4v', 'glm-4-plus', 'glm-4-0520',
@@ -225,7 +239,8 @@ const allModelsList: string[] = [
   ...baiduModels,
   ...sparkModels,
   ...hunyuanModels,
-  ...perplexityModels
+  ...perplexityModels,
+  ...volcengineModels
 ]
 
 // 转换为下拉选项格式
@@ -320,6 +335,19 @@ const bedrockPresetMappings = [
   { label: 'Haiku 4.5', from: 'claude-haiku-4-5', to: 'us.anthropic.claude-haiku-4-5-20251001-v1:0', color: 'bg-green-100 text-green-700 hover:bg-green-200 dark:bg-green-900/30 dark:text-green-400' },
 ]
 
+// 火山方舟 (Volcengine Ark) Coding Plan 预设映射
+// 第一条把 claude-* 翻译成 Ark 模型——让纯 Claude 客户端（如 Claude Code，只发 claude-*）一键可用；
+// 其余为各 Ark 模型的直通（identity）项，方便在映射模式下快速添加。
+const volcenginePresetMappings = [
+  { label: 'Claude→Doubao', from: 'claude-*', to: 'doubao-seed-2.0-code', color: 'bg-blue-100 text-blue-700 hover:bg-blue-200 dark:bg-blue-900/30 dark:text-blue-400' },
+  { label: 'doubao-2.0-code', from: 'doubao-seed-2.0-code', to: 'doubao-seed-2.0-code', color: 'bg-red-100 text-red-700 hover:bg-red-200 dark:bg-red-900/30 dark:text-red-400' },
+  { label: 'doubao-2.0-pro', from: 'doubao-seed-2.0-pro', to: 'doubao-seed-2.0-pro', color: 'bg-indigo-100 text-indigo-700 hover:bg-indigo-200 dark:bg-indigo-900/30 dark:text-indigo-400' },
+  { label: 'deepseek-v4-pro', from: 'deepseek-v4-pro', to: 'deepseek-v4-pro', color: 'bg-emerald-100 text-emerald-700 hover:bg-emerald-200 dark:bg-emerald-900/30 dark:text-emerald-400' },
+  { label: 'glm-5.1', from: 'glm-5.1', to: 'glm-5.1', color: 'bg-purple-100 text-purple-700 hover:bg-purple-200 dark:bg-purple-900/30 dark:text-purple-400' },
+  { label: 'kimi-k2.6', from: 'kimi-k2.6', to: 'kimi-k2.6', color: 'bg-violet-100 text-violet-700 hover:bg-violet-200 dark:bg-violet-900/30 dark:text-violet-400' },
+  { label: 'minimax-m3', from: 'minimax-m3', to: 'minimax-m3', color: 'bg-amber-100 text-amber-700 hover:bg-amber-200 dark:bg-amber-900/30 dark:text-amber-400' }
+]
+
 // Antigravity 默认映射（从后端 API 获取，与 constants.go 保持一致）
 // 使用 fetchAntigravityDefaultMappings() 异步获取
 import { getAntigravityDefaultModelMapping } from '@/api/admin/accounts'
@@ -366,6 +394,7 @@ export function getModelsByPlatform(platform: string): string[] {
     case 'claude': return claudeModels
     case 'gemini': return geminiModels
     case 'antigravity': return antigravityModels
+    case 'volcengine': return volcengineModels
     case 'zhipu': return zhipuModels
     case 'qwen': return qwenModels
     case 'deepseek': return deepseekModels
@@ -391,6 +420,7 @@ export function getPresetMappingsByPlatform(platform: string) {
   if (platform === 'gemini') return geminiPresetMappings
   if (platform === 'antigravity') return antigravityPresetMappings
   if (platform === 'bedrock') return bedrockPresetMappings
+  if (platform === 'volcengine') return volcenginePresetMappings
   return anthropicPresetMappings
 }
 

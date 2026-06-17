@@ -2214,6 +2214,7 @@ export default {
         openai: 'OpenAI',
         gemini: 'Gemini',
         antigravity: 'Antigravity',
+        volcengine: 'Volcengine',
       },
       deleteConfirm:
         "Are you sure you want to delete '{name}'? All associated API keys will no longer belong to any group.",
@@ -3116,6 +3117,7 @@ export default {
         openai: 'OpenAI',
         gemini: 'Gemini',
         antigravity: 'Antigravity',
+        volcengine: 'Volcengine',
       },
       types: {
         oauth: 'OAuth',
@@ -3691,6 +3693,12 @@ export default {
       bedrockApiKeyLeaveEmpty: 'Leave empty to keep current key',
       apiKeyIsRequired: 'API Key is required',
       leaveEmptyToKeep: 'Leave empty to keep current key',
+      apiKeyMaskedHint: 'A key is saved. Click the eye to reveal it; typing here replaces it.',
+      apiKeyRevealedHint: 'The full key is visible. Saving without edits will not overwrite it.',
+      apiKeyEditingHint: 'Saving will replace the current key with the value entered here.',
+      apiKeyRevealFailed: 'Failed to reveal API Key',
+      showApiKey: 'Show API Key',
+      hideApiKey: 'Hide API Key',
       // Upstream type
       upstream: {
         baseUrl: 'Upstream Base URL',

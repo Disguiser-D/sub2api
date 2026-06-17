@@ -41,33 +41,104 @@
                   ? 'https://generativelanguage.googleapis.com'
                   : account.platform === 'antigravity'
                     ? 'https://cloudcode-pa.googleapis.com'
-                    : 'https://api.anthropic.com'
+                    : account.platform === 'volcengine'
+                      ? 'https://ark.cn-beijing.volces.com/api/coding/v3'
+                      : 'https://api.anthropic.com'
             "
           />
           <p class="input-hint">{{ baseUrlHint }}</p>
         </div>
         <div>
           <label class="input-label">{{ t('admin.accounts.apiKey') }}</label>
-          <input
-            v-model="editApiKey"
-            type="password"
-            class="input font-mono"
-            autocomplete="new-password"
-            data-1p-ignore
-            data-lpignore="true"
-            data-bwignore="true"
-            :placeholder="
-              account.platform === 'openai'
-                ? 'sk-proj-...'
-                : account.platform === 'gemini'
-                  ? 'AIza...'
-                  : account.platform === 'antigravity'
-                    ? 'sk-...'
-                    : 'sk-ant-...'
-            "
-          />
-          <p class="input-hint">{{ t('admin.accounts.leaveEmptyToKeep') }}</p>
+          <div class="relative">
+            <input
+              :value="apiKeyFieldValue"
+              :type="apiKeyInputType"
+              class="input font-mono"
+              :class="canToggleApiKeyVisibility ? 'pr-10' : ''"
+              autocomplete="new-password"
+              data-testid="edit-api-key-input"
+              data-1p-ignore
+              data-lpignore="true"
+              data-bwignore="true"
+              :placeholder="apiKeyPlaceholder"
+              @focus="handleApiKeyFieldFocus"
+              @blur="handleApiKeyFieldBlur"
+              @input="handleApiKeyFieldInput"
+            />
+            <button
+              v-if="canToggleApiKeyVisibility"
+              type="button"
+              class="absolute inset-y-0 right-0 flex w-10 items-center justify-center rounded-r-lg text-gray-400 transition hover:text-gray-700 focus:outline-none focus:ring-2 focus:ring-primary-500 dark:text-gray-500 dark:hover:text-gray-200"
+              :title="apiKeyToggleLabel"
+              :aria-label="apiKeyToggleLabel"
+              :disabled="apiKeyRevealLoading"
+              data-testid="edit-api-key-toggle"
+              @click="toggleApiKeyVisibility"
+            >
+              <svg
+                v-if="apiKeyRevealLoading"
+                class="h-4 w-4 animate-spin"
+                fill="none"
+                viewBox="0 0 24 24"
+              >
+                <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+                <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v4a4 4 0 00-4 4H4z"></path>
+              </svg>
+              <Icon v-else :name="apiKeyToggleIcon" size="sm" />
+            </button>
+          </div>
+          <p class="input-hint">{{ apiKeyHint }}</p>
         </div>
+
+        <!-- Volcengine 专属：默认模型 + Kilo 变体 + TLS 指纹 -->
+        <template v-if="account.platform === 'volcengine'">
+          <div>
+            <label class="input-label">默认模型 / Default Model</label>
+            <select v-model="editVolcengineModel" class="input font-mono">
+              <option v-for="m in volcengineModelOptions" :key="m" :value="m">{{ m }}</option>
+            </select>
+            <p class="input-hint">兜底模型：仅当请求未指定模型时使用。该账号实际可服务的模型见下方「模型限制」。</p>
+          </div>
+          <div>
+            <label class="input-label">Kilo Code 客户端伪装 / Client</label>
+            <select v-model="editVolcengineKiloVariant" class="input">
+              <option value="cli">Kilo CLI (opencode)</option>
+              <option value="vscode">Kilo Code (VS Code)</option>
+            </select>
+            <p class="input-hint">伪装成的 Kilo Code 客户端类型。两个变体的 HTTP 头、请求体与 TLS 指纹完全一致：同一 opencode 内核，且都通过内置 Bun 运行时出网（VS Code 扩展会 spawn `kilo serve` 这个 Bun 二进制）。此选项仅作标识，不影响指纹；内置种子模板「Kilo Code (Bun 1.3.14)」对两者都适用。</p>
+          </div>
+          <div class="rounded-lg border border-gray-200 p-4 dark:border-dark-600">
+            <div class="flex items-center justify-between">
+              <div>
+                <label class="input-label mb-0">{{ t('admin.accounts.quotaControl.tlsFingerprint.label') }}</label>
+                <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">默认绑定内置「Kilo Code (Bun 1.3.14)」指纹模板；未绑定时也兜底到该指纹。CLI 与 VS Code 两个变体都走内置 Bun 运行时，TLS 指纹相同，无需分别采集。</p>
+              </div>
+              <button
+                type="button"
+                @click="tlsFingerprintEnabled = !tlsFingerprintEnabled"
+                :class="[
+                  'relative inline-flex h-6 w-11 flex-shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none focus:ring-2 focus:ring-primary-500 focus:ring-offset-2',
+                  tlsFingerprintEnabled ? 'bg-primary-600' : 'bg-gray-200 dark:bg-dark-600'
+                ]"
+              >
+                <span
+                  :class="[
+                    'pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out',
+                    tlsFingerprintEnabled ? 'translate-x-5' : 'translate-x-0'
+                  ]"
+                />
+              </button>
+            </div>
+            <div v-if="tlsFingerprintEnabled" class="mt-3">
+              <select v-model="tlsFingerprintProfileId" class="input">
+                <option :value="null">{{ t('admin.accounts.quotaControl.tlsFingerprint.defaultProfile') }}</option>
+                <option v-if="tlsFingerprintProfiles.length > 0" :value="-1">{{ t('admin.accounts.quotaControl.tlsFingerprint.randomProfile') }}</option>
+                <option v-for="p in tlsFingerprintProfiles" :key="p.id" :value="p.id">{{ p.name }}</option>
+              </select>
+            </div>
+          </div>
+        </template>
 
         <!-- Model Restriction Section (不适用于 Antigravity) -->
         <div v-if="account.platform !== 'antigravity'" class="border-t border-gray-200 pt-4 dark:border-dark-600">
@@ -2400,6 +2471,7 @@ import ModelWhitelistSelector from '@/components/account/ModelWhitelistSelector.
 import QuotaLimitCard from '@/components/account/QuotaLimitCard.vue'
 import { applyInterceptWarmup } from '@/components/account/credentialsBuilder'
 import { formatDateTime, formatDateTimeLocalInput, parseDateTimeLocalInput } from '@/utils/format'
+import { maskApiKey } from '@/utils/maskApiKey'
 import { createStableObjectKeyResolver } from '@/utils/stableObjectKey'
 import { VERTEX_LOCATION_OPTIONS } from '@/constants/account'
 import {
@@ -2413,6 +2485,7 @@ import {
 } from '@/utils/openaiWsMode'
 import {
   getPresetMappingsByPlatform,
+  getModelsByPlatform,
   commonErrorCodes,
   buildModelMappingObject,
   splitModelMappingObject,
@@ -2444,6 +2517,43 @@ const baseUrlHint = computed(() => {
   return t('admin.accounts.baseUrlHint')
 })
 
+const apiKeyPlaceholder = computed(() => {
+  if (!props.account) return 'sk-...'
+  if (props.account.platform === 'openai') return 'sk-proj-...'
+  if (props.account.platform === 'gemini') return 'AIza...'
+  if (props.account.platform === 'antigravity') return 'sk-...'
+  if (props.account.platform === 'volcengine') return '火山方舟 Ark API Key'
+  return 'sk-ant-...'
+})
+
+const hasExistingAPIKey = computed(() => {
+  if (!props.account || props.account.type !== 'apikey') return false
+  const credentials = (props.account.credentials as Record<string, unknown>) || {}
+  return props.account.credentials_status?.has_api_key ?? Boolean(credentials.api_key)
+})
+
+const canToggleApiKeyVisibility = computed(() => hasExistingAPIKey.value || apiKeyFieldDirty.value)
+const apiKeyInputType = computed(() => {
+  if (!apiKeyFieldDirty.value) return 'text'
+  return apiKeyInputVisible.value ? 'text' : 'password'
+})
+const apiKeyToggleIcon = computed(() => {
+  if (apiKeyFieldDirty.value) return apiKeyInputVisible.value ? 'eyeOff' : 'eye'
+  return apiKeySavedVisible.value ? 'eyeOff' : 'eye'
+})
+const apiKeyToggleLabel = computed(() => {
+  if (apiKeyFieldDirty.value) {
+    return apiKeyInputVisible.value ? t('admin.accounts.hideApiKey') : t('admin.accounts.showApiKey')
+  }
+  return apiKeySavedVisible.value ? t('admin.accounts.hideApiKey') : t('admin.accounts.showApiKey')
+})
+const apiKeyHint = computed(() => {
+  if (apiKeyFieldDirty.value && editApiKey.value.trim()) return t('admin.accounts.apiKeyEditingHint')
+  if (hasExistingAPIKey.value && apiKeySavedVisible.value) return t('admin.accounts.apiKeyRevealedHint')
+  if (hasExistingAPIKey.value) return t('admin.accounts.apiKeyMaskedHint')
+  return t('admin.accounts.apiKeyIsRequired')
+})
+
 const antigravityPresetMappings = computed(() => getPresetMappingsByPlatform('antigravity'))
 const bedrockPresets = computed(() => getPresetMappingsByPlatform('bedrock'))
 
@@ -2464,6 +2574,17 @@ interface TempUnschedRuleForm {
 const submitting = ref(false)
 const editBaseUrl = ref('https://api.anthropic.com')
 const editApiKey = ref('')
+const apiKeyFieldValue = ref('')
+const apiKeyMaskedValue = ref('')
+const apiKeyFieldDirty = ref(false)
+const apiKeySavedVisible = ref(false)
+const apiKeyInputVisible = ref(false)
+const apiKeyRevealLoading = ref(false)
+const revealedApiKey = ref('')
+// Volcengine (火山方舟) 专属：兜底默认模型 + Kilo 客户端伪装
+const editVolcengineModel = ref('doubao-seed-2.0-code')
+const editVolcengineKiloVariant = ref<'cli' | 'vscode'>('vscode')
+const volcengineModelOptions = getModelsByPlatform('volcengine')
 // Bedrock credentials
 const editBedrockAccessKeyId = ref('')
 const editBedrockSecretAccessKey = ref('')
@@ -2488,6 +2609,84 @@ const DEFAULT_POOL_MODE_RETRY_STATUS_CODES = [401, 403, 429]
 const poolModeEnabled = ref(false)
 const poolModeRetryCount = ref(DEFAULT_POOL_MODE_RETRY_COUNT)
 const poolModeRetryStatusCodesInput = ref('')
+
+function getInitialMaskedAPIKey(account: Account): string {
+  const credentials = (account.credentials as Record<string, unknown>) || {}
+  const legacyKey = typeof credentials.api_key === 'string' ? credentials.api_key : ''
+  if (legacyKey.trim()) return maskApiKey(legacyKey)
+  const masked = account.credentials_masked?.api_key
+  if (masked && masked.trim()) return masked
+  return account.credentials_status?.has_api_key ? '********' : ''
+}
+
+function resetAPIKeyField(account: Account): void {
+  editApiKey.value = ''
+  apiKeyFieldDirty.value = false
+  apiKeySavedVisible.value = false
+  apiKeyInputVisible.value = false
+  apiKeyRevealLoading.value = false
+  revealedApiKey.value = ''
+  apiKeyMaskedValue.value = account.type === 'apikey' ? getInitialMaskedAPIKey(account) : ''
+  apiKeyFieldValue.value = apiKeyMaskedValue.value
+}
+
+function handleApiKeyFieldFocus(): void {
+  if (!apiKeyFieldDirty.value && !apiKeySavedVisible.value && hasExistingAPIKey.value) {
+    apiKeyFieldValue.value = ''
+  }
+}
+
+function handleApiKeyFieldBlur(): void {
+  if (!apiKeyFieldDirty.value && !apiKeySavedVisible.value && hasExistingAPIKey.value) {
+    apiKeyFieldValue.value = apiKeyMaskedValue.value
+  }
+}
+
+function handleApiKeyFieldInput(event: Event): void {
+  const value = (event.target as HTMLInputElement).value
+  apiKeyFieldDirty.value = true
+  apiKeySavedVisible.value = false
+  revealedApiKey.value = ''
+  editApiKey.value = value
+  apiKeyFieldValue.value = value
+}
+
+async function toggleApiKeyVisibility(): Promise<void> {
+  if (apiKeyFieldDirty.value) {
+    apiKeyInputVisible.value = !apiKeyInputVisible.value
+    return
+  }
+  if (!props.account || !hasExistingAPIKey.value) return
+
+  if (apiKeySavedVisible.value) {
+    apiKeySavedVisible.value = false
+    apiKeyFieldValue.value = apiKeyMaskedValue.value
+    return
+  }
+
+  const credentials = (props.account.credentials as Record<string, unknown>) || {}
+  const legacyKey = typeof credentials.api_key === 'string' ? credentials.api_key.trim() : ''
+  if (legacyKey) {
+    revealedApiKey.value = legacyKey
+    apiKeySavedVisible.value = true
+    apiKeyMaskedValue.value = apiKeyMaskedValue.value || maskApiKey(legacyKey)
+    apiKeyFieldValue.value = legacyKey
+    return
+  }
+
+  apiKeyRevealLoading.value = true
+  try {
+    const result = await adminAPI.accounts.revealApiKey(props.account.id)
+    revealedApiKey.value = result.api_key
+    apiKeyMaskedValue.value = result.masked || maskApiKey(result.api_key)
+    apiKeySavedVisible.value = true
+    apiKeyFieldValue.value = result.api_key
+  } catch (error: any) {
+    appStore.showError(error?.message || t('admin.accounts.apiKeyRevealFailed'))
+  } finally {
+    apiKeyRevealLoading.value = false
+  }
+}
 
 function parsePoolModeRetryStatusCodes(input: string): number[] {
   if (!input || !input.trim()) return []
@@ -2842,6 +3041,7 @@ const tempUnschedPresets = computed(() => [
 const defaultBaseUrl = computed(() => {
   if (props.account?.platform === 'openai') return 'https://api.openai.com'
   if (props.account?.platform === 'gemini') return 'https://generativelanguage.googleapis.com'
+  if (props.account?.platform === 'volcengine') return 'https://ark.cn-beijing.volces.com/api/coding/v3'
   return 'https://api.anthropic.com'
 })
 
@@ -3097,8 +3297,17 @@ const syncFormFromAccount = (newAccount: Account | null) => {
         ? 'https://api.openai.com'
         : newAccount.platform === 'gemini'
           ? 'https://generativelanguage.googleapis.com'
-          : 'https://api.anthropic.com'
+          : newAccount.platform === 'volcengine'
+            ? 'https://ark.cn-beijing.volces.com/api/coding/v3'
+            : 'https://api.anthropic.com'
     editBaseUrl.value = (credentials.base_url as string) || platformDefaultUrl
+
+    // Volcengine 专属字段回填：兜底默认模型 + Kilo 客户端伪装变体
+    if (newAccount.platform === 'volcengine') {
+      editVolcengineModel.value = (credentials.model as string) || 'doubao-seed-2.0-code'
+      const volcExtra = (newAccount.extra as Record<string, unknown>) || {}
+      editVolcengineKiloVariant.value = volcExtra.kilo_variant === 'cli' ? 'cli' : 'vscode'
+    }
 
     // Load model mappings and detect mode
     loadModelRestrictionFromMapping(credentials.model_mapping as Record<string, unknown> | undefined)
@@ -3183,7 +3392,7 @@ const syncFormFromAccount = (newAccount: Account | null) => {
     customErrorCodesEnabled.value = false
     selectedErrorCodes.value = []
   }
-  editApiKey.value = ''
+  resetAPIKeyField(newAccount)
 }
 
 async function loadTLSProfiles() {
@@ -3456,6 +3665,20 @@ function loadQuotaControlSettings(account: Account) {
   customBaseUrlEnabled.value = false
   customBaseUrl.value = ''
 
+  const extra = (account.extra as Record<string, unknown>) || {}
+  const supportsTLSFingerprint =
+    account.platform === 'volcengine' ||
+    (account.platform === 'anthropic' && (account.type === 'oauth' || account.type === 'setup-token'))
+  if (supportsTLSFingerprint) {
+    if (account.enable_tls_fingerprint === true || extra.enable_tls_fingerprint === true) {
+      tlsFingerprintEnabled.value = true
+    }
+    const extraTLSProfileID = Number(extra.tls_fingerprint_profile_id)
+    tlsFingerprintProfileId.value =
+      account.tls_fingerprint_profile_id ??
+      (Number.isFinite(extraTLSProfileID) && extraTLSProfileID !== 0 ? extraTLSProfileID : null)
+  }
+
   // Remaining quota control settings only apply to Anthropic accounts
   if (account.platform !== 'anthropic') {
     return
@@ -3489,12 +3712,6 @@ function loadQuotaControlSettings(account: Account) {
 
   // UMQ mode（独立于 RPM 加载，防止编辑无 RPM 账号时丢失已有配置）
   userMsgQueueMode.value = account.user_msg_queue_mode ?? ''
-
-  // Load TLS fingerprint setting
-  if (account.enable_tls_fingerprint === true) {
-    tlsFingerprintEnabled.value = true
-  }
-  tlsFingerprintProfileId.value = account.tls_fingerprint_profile_id ?? null
 
   // Load session ID masking setting
   if (account.session_id_masking_enabled === true) {
@@ -3691,6 +3908,11 @@ const handleSubmit = async () => {
       const newCredentials: Record<string, unknown> = {
         ...currentCredentials,
         base_url: newBaseUrl
+      }
+
+      // Volcengine：兜底默认模型写入 credentials.model
+      if (props.account.platform === 'volcengine') {
+        newCredentials.model = editVolcengineModel.value.trim() || 'doubao-seed-2.0-code'
       }
 
       // Handle API key
@@ -3961,6 +4183,25 @@ const handleSubmit = async () => {
         newExtra.allow_overages = true
       } else {
         delete newExtra.allow_overages
+      }
+      updatePayload.extra = newExtra
+    }
+
+    // For Volcengine accounts, persist Kilo variant + TLS fingerprint in extra
+    if (props.account.platform === 'volcengine') {
+      const currentExtra = (props.account.extra as Record<string, unknown>) || {}
+      const newExtra: Record<string, unknown> = { ...currentExtra }
+      newExtra.kilo_variant = editVolcengineKiloVariant.value
+      if (tlsFingerprintEnabled.value) {
+        newExtra.enable_tls_fingerprint = true
+        if (tlsFingerprintProfileId.value) {
+          newExtra.tls_fingerprint_profile_id = tlsFingerprintProfileId.value
+        } else {
+          delete newExtra.tls_fingerprint_profile_id
+        }
+      } else {
+        delete newExtra.enable_tls_fingerprint
+        delete newExtra.tls_fingerprint_profile_id
       }
       updatePayload.extra = newExtra
     }

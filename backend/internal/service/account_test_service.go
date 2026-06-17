@@ -72,6 +72,38 @@ type AccountTestService struct {
 	tlsFPProfileService       *TLSFingerprintProfileService
 }
 
+type accountTestRequest struct {
+	ModelID string
+	Prompt  string
+	Mode    string
+}
+
+type accountTestStrategy func(*AccountTestService, *gin.Context, *Account, accountTestRequest) error
+
+type accountTestRoute struct {
+	match func(*Account) bool
+	run   accountTestStrategy
+}
+
+var accountTestRoutes = []accountTestRoute{
+	{
+		match: func(account *Account) bool { return account.IsOpenAI() },
+		run:   runOpenAIAccountTest,
+	},
+	{
+		match: func(account *Account) bool { return account.IsGemini() },
+		run:   runGeminiAccountTest,
+	},
+	{
+		match: func(account *Account) bool { return account.Platform == PlatformAntigravity },
+		run:   runAntigravityAccountTest,
+	},
+	{
+		match: func(account *Account) bool { return account.IsVolcengine() },
+		run:   runVolcengineAccountTest,
+	},
+}
+
 // NewAccountTestService creates a new AccountTestService
 func NewAccountTestService(
 	accountRepo AccountRepository,
@@ -166,10 +198,11 @@ func createTestPayload(modelID string) (map[string]any, error) {
 	}, nil
 }
 
-// TestAccountConnection tests an account's connection by sending a test request
-// All account types use full Claude Code client characteristics, only auth header differs
-// modelID is optional - if empty, defaults to claude.DefaultTestModel
-// mode is optional - "compact" routes OpenAI accounts to the /responses/compact probe path
+// TestAccountConnection tests an account's connection through the platform's
+// account-test strategy. Each strategy should mirror the runtime egress shape
+// for that platform where possible, including protocol, headers, and TLS profile.
+// modelID is optional; each strategy applies its own platform default.
+// mode is optional; "compact" routes OpenAI accounts to the /responses/compact probe path.
 func (s *AccountTestService) TestAccountConnection(c *gin.Context, accountID int64, modelID string, prompt string, mode string) error {
 	ctx := c.Request.Context()
 
@@ -178,21 +211,38 @@ func (s *AccountTestService) TestAccountConnection(c *gin.Context, accountID int
 	if err != nil {
 		return s.sendErrorAndEnd(c, "Account not found")
 	}
-
-	// Route to platform-specific test method
-	if account.IsOpenAI() {
-		return s.testOpenAIAccountConnection(c, account, modelID, prompt, normalizeAccountTestMode(mode))
+	if account == nil {
+		return s.sendErrorAndEnd(c, "Account not found")
 	}
 
-	if account.IsGemini() {
-		return s.testGeminiAccountConnection(c, account, modelID, prompt)
+	req := accountTestRequest{
+		ModelID: modelID,
+		Prompt:  prompt,
+		Mode:    normalizeAccountTestMode(mode),
+	}
+	for _, route := range accountTestRoutes {
+		if route.match(account) {
+			return route.run(s, c, account, req)
+		}
 	}
 
-	if account.Platform == PlatformAntigravity {
-		return s.routeAntigravityTest(c, account, modelID, prompt)
-	}
+	return s.testClaudeAccountConnection(c, account, req.ModelID)
+}
 
-	return s.testClaudeAccountConnection(c, account, modelID)
+func runOpenAIAccountTest(s *AccountTestService, c *gin.Context, account *Account, req accountTestRequest) error {
+	return s.testOpenAIAccountConnection(c, account, req.ModelID, req.Prompt, req.Mode)
+}
+
+func runGeminiAccountTest(s *AccountTestService, c *gin.Context, account *Account, req accountTestRequest) error {
+	return s.testGeminiAccountConnection(c, account, req.ModelID, req.Prompt)
+}
+
+func runAntigravityAccountTest(s *AccountTestService, c *gin.Context, account *Account, req accountTestRequest) error {
+	return s.routeAntigravityTest(c, account, req.ModelID, req.Prompt)
+}
+
+func runVolcengineAccountTest(s *AccountTestService, c *gin.Context, account *Account, req accountTestRequest) error {
+	return s.testVolcengineAccountConnection(c, account, req.ModelID, req.Prompt)
 }
 
 // testClaudeAccountConnection tests an Anthropic Claude account's connection

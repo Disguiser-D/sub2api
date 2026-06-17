@@ -255,6 +255,9 @@ func (h *GatewayHandler) ChatCompletions(c *gin.Context) {
 				return
 			}
 			result, err = h.geminiCompatService.ForwardAsChatCompletions(c.Request.Context(), c, account, forwardBody)
+		} else if account.Platform == service.PlatformVolcengine {
+			// 火山方舟 Coding Plan：伪装成 Kilo Code 走 OpenAI 兼容端点转发
+			result, err = h.gatewayService.ForwardVolcengineFromChatCompletions(c.Request.Context(), c, account, forwardBody)
 		} else {
 			result, err = h.gatewayService.ForwardAsChatCompletions(c.Request.Context(), c, account, forwardBody, parsedReq)
 		}

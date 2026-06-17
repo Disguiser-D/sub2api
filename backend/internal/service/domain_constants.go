@@ -41,7 +41,22 @@ const (
 	PlatformOpenAI      = domain.PlatformOpenAI
 	PlatformGemini      = domain.PlatformGemini
 	PlatformAntigravity = domain.PlatformAntigravity
+	PlatformVolcengine  = domain.PlatformVolcengine
 )
+
+// Volcengine (火山方舟) Coding Plan defaults，详见 domain 包说明。
+const (
+	VolcengineDefaultBaseURL = domain.VolcengineDefaultBaseURL
+	VolcengineDefaultModel   = domain.VolcengineDefaultModel
+)
+
+// VolcengineSupportedModels 见 domain 包说明（已知 Ark 模型集合，与前端保持一致）。
+var VolcengineSupportedModels = domain.VolcengineSupportedModels
+
+// IsVolcengineSupportedModel 报告 model 是否为已知 Ark 模型（精确匹配）。
+func IsVolcengineSupportedModel(model string) bool {
+	return domain.IsVolcengineSupportedModel(model)
+}
 
 // AllowedQuotaPlatforms 是允许设置 user × platform quota 的平台列表（单一权威来源）。
 // ent/schema/user_platform_quota.go 的 Validate 函数独立维护（构建期约束），

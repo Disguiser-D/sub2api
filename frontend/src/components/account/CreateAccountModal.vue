@@ -147,6 +147,186 @@
             <Icon name="cloud" size="sm" />
             Antigravity
           </button>
+          <button
+            type="button"
+            @click="form.platform = 'volcengine'"
+            :class="[
+              'flex flex-1 items-center justify-center gap-2 rounded-md px-4 py-2.5 text-sm font-medium transition-all',
+              form.platform === 'volcengine'
+                ? 'bg-white text-red-600 shadow-sm dark:bg-dark-600 dark:text-red-400'
+                : 'text-gray-600 hover:text-gray-900 dark:text-gray-400 dark:hover:text-gray-200'
+            ]"
+          >
+            <svg class="h-4 w-4" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2 2 22h20L12 2zm0 4.5 7 13.5H5l7-13.5z" /></svg>
+            Volcengine
+          </button>
+        </div>
+      </div>
+
+      <!-- Volcengine (火山方舟) Coding Plan credentials -->
+      <div v-if="form.platform === 'volcengine'" class="space-y-4">
+        <div>
+          <label class="input-label">{{ t('admin.accounts.baseUrl') }}</label>
+          <input
+            v-model="volcengineBaseUrl"
+            type="text"
+            class="input"
+            placeholder="https://ark.cn-beijing.volces.com/api/coding/v3"
+          />
+          <p class="input-hint">火山方舟 Coding Plan OpenAI 兼容端点（/api/coding/v3）。转发时会伪装成 Kilo Code 以消耗套餐额度。</p>
+        </div>
+        <div>
+          <label class="input-label">{{ t('admin.accounts.apiKeyRequired') }}</label>
+          <input
+            v-model="volcengineApiKey"
+            type="password"
+            required
+            class="input font-mono"
+            placeholder="火山方舟 Ark API Key"
+          />
+        </div>
+        <div>
+          <label class="input-label">默认模型 / Default Model</label>
+          <select v-model="volcengineModel" class="input font-mono">
+            <option v-for="m in volcengineModelOptions" :key="m" :value="m">{{ m }}</option>
+          </select>
+          <p class="input-hint">兜底模型：仅当请求未指定模型时使用。该账号实际可服务的模型在下方「模型限制」中配置。</p>
+        </div>
+
+        <!-- 模型限制（白名单 + 映射），与其它 API Key 平台一致 -->
+        <div class="border-t border-gray-200 pt-4 dark:border-dark-600">
+          <label class="input-label">{{ t('admin.accounts.modelRestriction') }}</label>
+          <p class="mb-3 text-xs text-gray-500 dark:text-gray-400">
+            勾选该账号可服务的 Ark 模型；留空 = 服务全部已知 Ark 模型。请求未在列表/映射中的模型将被拒绝。纯 Claude 客户端（如 Claude Code 只发 <span class="font-mono">claude-*</span>）请在「模型映射」中加一条 <span class="font-mono">claude-* → doubao-seed-2.0-code</span>。
+          </p>
+
+          <!-- Mode Toggle -->
+          <div class="mb-4 flex gap-2">
+            <button
+              type="button"
+              @click="modelRestrictionMode = 'whitelist'"
+              :class="[
+                'flex-1 rounded-lg px-4 py-2 text-sm font-medium transition-all',
+                modelRestrictionMode === 'whitelist'
+                  ? 'bg-primary-100 text-primary-700 dark:bg-primary-900/30 dark:text-primary-400'
+                  : 'bg-gray-100 text-gray-600 hover:bg-gray-200 dark:bg-dark-600 dark:text-gray-400 dark:hover:bg-dark-500'
+              ]"
+            >
+              {{ t('admin.accounts.modelWhitelist') }}
+            </button>
+            <button
+              type="button"
+              @click="modelRestrictionMode = 'mapping'"
+              :class="[
+                'flex-1 rounded-lg px-4 py-2 text-sm font-medium transition-all',
+                modelRestrictionMode === 'mapping'
+                  ? 'bg-purple-100 text-purple-700 dark:bg-purple-900/30 dark:text-purple-400'
+                  : 'bg-gray-100 text-gray-600 hover:bg-gray-200 dark:bg-dark-600 dark:text-gray-400 dark:hover:bg-dark-500'
+              ]"
+            >
+              {{ t('admin.accounts.modelMapping') }}
+            </button>
+          </div>
+
+          <!-- Whitelist Mode -->
+          <div v-if="modelRestrictionMode === 'whitelist'">
+            <ModelWhitelistSelector v-model="allowedModels" platform="volcengine" />
+            <p class="text-xs text-gray-500 dark:text-gray-400">
+              {{ t('admin.accounts.selectedModels', { count: allowedModels.length }) }}
+              <span v-if="allowedModels.length === 0">{{ t('admin.accounts.supportsAllModels') }}</span>
+            </p>
+          </div>
+
+          <!-- Mapping Mode -->
+          <div v-else>
+            <div class="mb-3 rounded-lg bg-purple-50 p-3 dark:bg-purple-900/20">
+              <p class="text-xs text-purple-700 dark:text-purple-400">{{ t('admin.accounts.mapRequestModels') }}</p>
+            </div>
+
+            <div v-if="modelMappings.length > 0" class="mb-3 space-y-2">
+              <div
+                v-for="(mapping, index) in modelMappings"
+                :key="getModelMappingKey(mapping)"
+                class="flex items-center gap-2"
+              >
+                <input v-model="mapping.from" type="text" class="input flex-1" :placeholder="t('admin.accounts.requestModel')" />
+                <svg class="h-4 w-4 flex-shrink-0 text-gray-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M14 5l7 7m0 0l-7 7m7-7H3" />
+                </svg>
+                <input v-model="mapping.to" type="text" class="input flex-1" :placeholder="t('admin.accounts.actualModel')" />
+                <button
+                  type="button"
+                  @click="removeModelMapping(index)"
+                  class="rounded-lg p-2 text-red-500 transition-colors hover:bg-red-50 hover:text-red-600 dark:hover:bg-red-900/20"
+                >
+                  <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
+                  </svg>
+                </button>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              @click="addModelMapping"
+              class="mb-3 w-full rounded-lg border-2 border-dashed border-gray-300 px-4 py-2 text-gray-600 transition-colors hover:border-gray-400 hover:text-gray-700 dark:border-dark-500 dark:text-gray-400 dark:hover:border-dark-400 dark:hover:text-gray-300"
+            >
+              + {{ t('admin.accounts.addMapping') }}
+            </button>
+
+            <div class="flex flex-wrap gap-2">
+              <button
+                v-for="preset in presetMappings"
+                :key="preset.label"
+                type="button"
+                @click="addPresetMapping(preset.from, preset.to)"
+                :class="['rounded-lg px-3 py-1 text-xs transition-colors', preset.color]"
+              >
+                + {{ preset.label }}
+              </button>
+            </div>
+          </div>
+        </div>
+        <div>
+          <label class="input-label">Kilo Code 客户端伪装 / Client</label>
+          <select v-model="volcengineKiloVariant" class="input">
+            <option value="cli">Kilo CLI (opencode)</option>
+            <option value="vscode">Kilo Code (VS Code)</option>
+          </select>
+          <p class="input-hint">伪装成的 Kilo Code 客户端类型。两个变体的 HTTP 头、请求体与 TLS 指纹完全一致：同一 opencode 内核，且都通过内置 Bun 运行时出网（VS Code 扩展会 spawn `kilo serve` 这个 Bun 二进制）。此选项仅作标识，不影响指纹；内置种子模板「Kilo Code (Bun 1.3.14)」对两者都适用。</p>
+        </div>
+        <!-- TLS 指纹伪装 (JA3) -->
+        <div class="rounded-lg border border-gray-200 p-4 dark:border-dark-600">
+          <div class="flex items-center justify-between">
+            <div>
+              <label class="input-label mb-0">{{ t('admin.accounts.quotaControl.tlsFingerprint.label') }}</label>
+              <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+                默认绑定内置「Kilo Code (Bun 1.3.14)」指纹模板；未绑定时也兜底到该指纹。CLI 与 VS Code 两个变体都走内置 Bun 运行时，TLS 指纹相同，无需分别采集。
+              </p>
+            </div>
+            <button
+              type="button"
+              @click="tlsFingerprintEnabled = !tlsFingerprintEnabled"
+              :class="[
+                'relative inline-flex h-6 w-11 flex-shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none focus:ring-2 focus:ring-primary-500 focus:ring-offset-2',
+                tlsFingerprintEnabled ? 'bg-primary-600' : 'bg-gray-200 dark:bg-dark-600'
+              ]"
+            >
+              <span
+                :class="[
+                  'pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out',
+                  tlsFingerprintEnabled ? 'translate-x-5' : 'translate-x-0'
+                ]"
+              />
+            </button>
+          </div>
+          <div v-if="tlsFingerprintEnabled" class="mt-3">
+            <select v-model="tlsFingerprintProfileId" class="input">
+              <option :value="null">{{ t('admin.accounts.quotaControl.tlsFingerprint.defaultProfile') }}</option>
+              <option v-if="tlsFingerprintProfiles.length > 0" :value="-1">{{ t('admin.accounts.quotaControl.tlsFingerprint.randomProfile') }}</option>
+              <option v-for="p in tlsFingerprintProfiles" :key="p.id" :value="p.id">{{ p.name }}</option>
+            </select>
+          </div>
         </div>
       </div>
 
@@ -1009,7 +1189,7 @@
       </div>
 
       <!-- API Key input (only for apikey type, excluding Antigravity which has its own fields) -->
-      <div v-if="form.type === 'apikey' && form.platform !== 'antigravity'" class="space-y-4">
+      <div v-if="form.type === 'apikey' && form.platform !== 'antigravity' && form.platform !== 'volcengine'" class="space-y-4">
         <div>
           <label class="input-label">{{ t('admin.accounts.baseUrl') }}</label>
           <input
@@ -3442,6 +3622,12 @@ const allowOverages = ref(false) // For antigravity accounts: enable AI Credits 
 const antigravityAccountType = ref<'oauth' | 'upstream'>('oauth') // For antigravity: oauth or upstream
 const upstreamBaseUrl = ref('') // For upstream type: base URL
 const upstreamApiKey = ref('') // For upstream type: API key
+// Volcengine (火山方舟) Coding Plan account fields
+const volcengineBaseUrl = ref('https://ark.cn-beijing.volces.com/api/coding/v3')
+const volcengineApiKey = ref('')
+const volcengineModel = ref('doubao-seed-2.0-code')
+const volcengineModelOptions = getModelsByPlatform('volcengine')
+const volcengineKiloVariant = ref<'cli' | 'vscode'>('vscode')
 const antigravityModelRestrictionMode = ref<'whitelist' | 'mapping'>('whitelist')
 const antigravityWhitelistModels = ref<string[]>([])
 const antigravityModelMappings = ref<ModelMapping[]>([])
@@ -3573,6 +3759,15 @@ const umqModeOptions = computed(() => [
 const tlsFingerprintEnabled = ref(false)
 const tlsFingerprintProfileId = ref<number | null>(null)
 const tlsFingerprintProfiles = ref<{ id: number; name: string }[]>([])
+// 火山方舟默认绑定的内置指纹模板名（须与后端 kilocode.TLSProfileName 及 migration 152 重命名后的种子行一致）
+const VOLCENGINE_DEFAULT_TLS_PROFILE_NAME = 'Kilo Code (Bun 1.3.14)'
+// 火山账号默认选中内置 Kilo 指纹模板；不覆盖用户已有选择，模板缺失时静默跳过
+function maybeSelectDefaultVolcengineTLSProfile() {
+  if (form.platform !== 'volcengine') return
+  if (tlsFingerprintProfileId.value != null) return
+  const match = tlsFingerprintProfiles.value.find(p => p.name === VOLCENGINE_DEFAULT_TLS_PROFILE_NAME)
+  if (match) tlsFingerprintProfileId.value = match.id
+}
 const sessionIdMaskingEnabled = ref(false)
 const cacheTTLOverrideEnabled = ref(false)
 const cacheTTLOverrideTarget = ref<string>('5m')
@@ -3698,6 +3893,10 @@ const form = reactive({
 
 // Helper to check if current type needs OAuth flow
 const isOAuthFlow = computed(() => {
+  // Volcengine 仅支持 API Key，无 OAuth 流程
+  if (form.platform === 'volcengine') {
+    return false
+  }
   // Antigravity upstream 类型不需要 OAuth 流程
   if (form.platform === 'antigravity' && antigravityAccountType.value === 'upstream') {
     return false
@@ -3741,7 +3940,10 @@ watch(
     if (newVal) {
       // Load TLS fingerprint profiles
       adminAPI.tlsFingerprintProfiles.list()
-        .then(profiles => { tlsFingerprintProfiles.value = profiles.map(p => ({ id: p.id, name: p.name })) })
+        .then(profiles => {
+          tlsFingerprintProfiles.value = profiles.map(p => ({ id: p.id, name: p.name }))
+          maybeSelectDefaultVolcengineTLSProfile()
+        })
         .catch(() => { tlsFingerprintProfiles.value = [] })
       // Modal opened - fill related models
       allowedModels.value = [...getModelsByPlatform(form.platform)]
@@ -3802,6 +4004,16 @@ watch(
     // Clear model-related settings
     allowedModels.value = []
     modelMappings.value = []
+    // Volcengine: 仅 API Key 账号，强制 apikey 类型并填充 Coding Plan 端点
+    if (newPlatform === 'volcengine') {
+      accountCategory.value = 'apikey'
+      if (!volcengineBaseUrl.value) {
+        volcengineBaseUrl.value = 'https://ark.cn-beijing.volces.com/api/coding/v3'
+      }
+      // 默认开启 TLS 指纹伪装并选中内置 Kilo (Node.js) 指纹模板
+      tlsFingerprintEnabled.value = true
+      maybeSelectDefaultVolcengineTLSProfile()
+    }
     // Antigravity: 默认使用映射模式并填充默认映射
     if (newPlatform === 'antigravity') {
       antigravityModelRestrictionMode.value = 'mapping'
@@ -4213,6 +4425,10 @@ const resetForm = () => {
   addMethod.value = 'oauth'
   apiKeyBaseUrl.value = 'https://api.anthropic.com'
   apiKeyValue.value = ''
+  volcengineBaseUrl.value = 'https://ark.cn-beijing.volces.com/api/coding/v3'
+  volcengineApiKey.value = ''
+  volcengineModel.value = 'doubao-seed-2.0-code'
+  volcengineKiloVariant.value = 'vscode'
   editQuotaLimit.value = null
   editQuotaDailyLimit.value = null
   editQuotaWeeklyLimit.value = null
@@ -4479,6 +4695,42 @@ const handleSubmit = async () => {
       return
     }
     step.value = 2
+    return
+  }
+
+  // Volcengine (火山方舟) Coding Plan：API Key 账号，转发时伪装成 Kilo Code
+  if (form.platform === 'volcengine') {
+    if (!form.name.trim()) {
+      appStore.showError(t('admin.accounts.pleaseEnterAccountName'))
+      return
+    }
+    if (!volcengineApiKey.value.trim()) {
+      appStore.showError(t('admin.accounts.pleaseEnterApiKey'))
+      return
+    }
+    const credentials: Record<string, unknown> = {
+      base_url: volcengineBaseUrl.value.trim() || 'https://ark.cn-beijing.volces.com/api/coding/v3',
+      api_key: volcengineApiKey.value.trim(),
+      model: volcengineModel.value.trim() || 'doubao-seed-2.0-code'
+    }
+    // 白名单/映射 → model_mapping（与 apikey/bedrock 分支一致；createAccountAndFinish 不会自动附加）。
+    // 空白名单不写 model_mapping：后端据此「服务全部已知 Ark 模型」。
+    const volcengineModelMapping = buildModelMappingObject(
+      modelRestrictionMode.value,
+      allowedModels.value,
+      modelMappings.value
+    )
+    if (volcengineModelMapping) {
+      credentials.model_mapping = volcengineModelMapping
+    }
+    const extra: Record<string, unknown> = { kilo_variant: volcengineKiloVariant.value }
+    if (tlsFingerprintEnabled.value) {
+      extra.enable_tls_fingerprint = true
+      if (tlsFingerprintProfileId.value) {
+        extra.tls_fingerprint_profile_id = tlsFingerprintProfileId.value
+      }
+    }
+    await createAccountAndFinish(form.platform, 'apikey', credentials, extra)
     return
   }
 

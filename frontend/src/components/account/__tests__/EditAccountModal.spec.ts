@@ -1,10 +1,11 @@
 import { describe, expect, it, vi } from 'vitest'
 import { defineComponent } from 'vue'
-import { mount } from '@vue/test-utils'
+import { flushPromises, mount } from '@vue/test-utils'
 
-const { updateAccountMock, checkMixedChannelRiskMock } = vi.hoisted(() => ({
+const { updateAccountMock, checkMixedChannelRiskMock, revealApiKeyMock } = vi.hoisted(() => ({
   updateAccountMock: vi.fn(),
-  checkMixedChannelRiskMock: vi.fn()
+  checkMixedChannelRiskMock: vi.fn(),
+  revealApiKeyMock: vi.fn()
 }))
 
 vi.mock('@/stores/app', () => ({
@@ -25,6 +26,7 @@ vi.mock('@/api/admin', () => ({
   adminAPI: {
     accounts: {
       update: updateAccountMock,
+      revealApiKey: revealApiKeyMock,
       checkMixedChannelRisk: checkMixedChannelRiskMock
     },
     settings: {
@@ -482,6 +484,65 @@ describe('EditAccountModal', () => {
     expect(updateAccountMock).toHaveBeenCalledTimes(1)
     // 用户未输入新 key 时，payload 不应带 api_key，由后端合并保留旧值
     expect(updateAccountMock.mock.calls[0]?.[1]?.credentials).not.toHaveProperty('api_key')
+  })
+
+  it('shows masked API key and reveals it on demand without submitting it as a replacement', async () => {
+    const account = buildAccount()
+    account.credentials = {
+      base_url: 'https://api.openai.com',
+      model_mapping: { 'gpt-5.2': 'gpt-5.2' }
+    }
+    account.credentials_status = { has_api_key: true }
+    account.credentials_masked = { api_key: 'sk-pro********1234' }
+    updateAccountMock.mockReset()
+    revealApiKeyMock.mockReset()
+    checkMixedChannelRiskMock.mockReset()
+    checkMixedChannelRiskMock.mockResolvedValue({ has_risk: false })
+    revealApiKeyMock.mockResolvedValue({
+      api_key: 'sk-proj-secret-value-1234',
+      masked: 'sk-pro***************1234'
+    })
+    updateAccountMock.mockResolvedValue(account)
+
+    const wrapper = mountModal(account)
+    const input = wrapper.get<HTMLInputElement>('[data-testid="edit-api-key-input"]')
+
+    expect(input.element.value).toBe('sk-pro********1234')
+
+    await wrapper.get('[data-testid="edit-api-key-toggle"]').trigger('click')
+    await flushPromises()
+
+    expect(revealApiKeyMock).toHaveBeenCalledWith(1)
+    expect(input.element.value).toBe('sk-proj-secret-value-1234')
+
+    await wrapper.get('form#edit-account-form').trigger('submit.prevent')
+
+    expect(updateAccountMock).toHaveBeenCalledTimes(1)
+    expect(updateAccountMock.mock.calls[0]?.[1]?.credentials).not.toHaveProperty('api_key')
+  })
+
+  it('submits a new API key when the masked field is edited', async () => {
+    const account = buildAccount()
+    account.credentials = {
+      base_url: 'https://api.openai.com',
+      model_mapping: { 'gpt-5.2': 'gpt-5.2' }
+    }
+    account.credentials_status = { has_api_key: true }
+    account.credentials_masked = { api_key: 'sk-pro********1234' }
+    updateAccountMock.mockReset()
+    revealApiKeyMock.mockReset()
+    checkMixedChannelRiskMock.mockReset()
+    checkMixedChannelRiskMock.mockResolvedValue({ has_risk: false })
+    updateAccountMock.mockResolvedValue(account)
+
+    const wrapper = mountModal(account)
+
+    await wrapper.get('[data-testid="edit-api-key-input"]').setValue('sk-new-value')
+    await wrapper.get('form#edit-account-form').trigger('submit.prevent')
+
+    expect(revealApiKeyMock).not.toHaveBeenCalled()
+    expect(updateAccountMock).toHaveBeenCalledTimes(1)
+    expect(updateAccountMock.mock.calls[0]?.[1]?.credentials?.api_key).toBe('sk-new-value')
   })
 
   it('allows saving apikey account against legacy backend without credentials_status', async () => {

@@ -3855,6 +3855,18 @@ func (s *GatewayService) isModelSupportedByAccount(account *Account, requestedMo
 		_, ok := ResolveBedrockModelID(account, requestedModel)
 		return ok
 	}
+	// Volcengine 火山方舟：配置了白名单/映射则用账号映射（支持通配符）；
+	// 未配置（空白名单）时仅服务 curated 的已知 Ark 模型集合。未命中即不支持 → 调度失败，
+	// 与 Antigravity「映射未命中即不支持」一致，避免把外来模型名（如 claude-*）静默转发到上游。
+	if account.Platform == PlatformVolcengine {
+		if strings.TrimSpace(requestedModel) == "" {
+			return true // 空 model → 使用账号默认模型（与 Antigravity 一致）
+		}
+		if len(account.GetModelMapping()) > 0 {
+			return account.IsModelSupported(requestedModel)
+		}
+		return IsVolcengineSupportedModel(strings.TrimSpace(requestedModel))
+	}
 	// OpenAI 透传模式：仅替换认证，允许所有模型
 	if account.Platform == PlatformOpenAI && account.IsOpenAIPassthroughEnabled() {
 		return true

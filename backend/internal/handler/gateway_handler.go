@@ -792,6 +792,9 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 			writerSizeBeforeForward := c.Writer.Size()
 			if account.Platform == service.PlatformAntigravity && account.Type != service.AccountTypeAPIKey {
 				result, err = h.antigravityGatewayService.Forward(requestCtx, c, account, attemptBody, hasBoundSession)
+			} else if account.Platform == service.PlatformVolcengine {
+				// 火山方舟 Coding Plan：把入站 Anthropic 请求伪装成 Kilo Code 走 OpenAI 兼容端点转发
+				result, err = h.gatewayService.ForwardVolcengineFromAnthropic(requestCtx, c, account, attemptBody)
 			} else {
 				result, err = h.gatewayService.Forward(requestCtx, c, account, attemptParsedReq)
 			}

@@ -1,6 +1,8 @@
-// Mask an API key for display: reveals first 6 + last 4; short keys (≤12) show `first 4 + ***`.
+// Mask an API key for display: keep a small prefix/suffix and replace the middle with `*`.
 export function maskApiKey(key: string): string {
-  if (!key) return ''
-  if (key.length <= 12) return `${key.slice(0, 4)}***`
-  return `${key.slice(0, 6)}...${key.slice(-4)}`
+  const trimmed = key.trim()
+  if (!trimmed) return ''
+  if (trimmed.length <= 4) return '*'.repeat(trimmed.length)
+  if (trimmed.length <= 12) return `${trimmed.slice(0, 4)}${'*'.repeat(trimmed.length - 4)}`
+  return `${trimmed.slice(0, 6)}${'*'.repeat(trimmed.length - 10)}${trimmed.slice(-4)}`
 }

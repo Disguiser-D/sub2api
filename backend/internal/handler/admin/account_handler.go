@@ -11,6 +11,7 @@ import (
 	"log"
 	"log/slog"
 	"net/http"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -159,6 +160,11 @@ type BulkUpdateAccountFilters struct {
 	PrivacyMode string `json:"privacy_mode"`
 }
 
+type RevealAccountAPIKeyResponse struct {
+	APIKey string `json:"api_key"`
+	Masked string `json:"masked"`
+}
+
 // CheckMixedChannelRequest represents check mixed channel risk request
 type CheckMixedChannelRequest struct {
 	Platform  string  `json:"platform" binding:"required"`
@@ -174,6 +180,31 @@ type AccountWithConcurrency struct {
 	CurrentWindowCost *float64 `json:"current_window_cost,omitempty"` // 当前窗口费用
 	ActiveSessions    *int     `json:"active_sessions,omitempty"`     // 当前活跃会话数
 	CurrentRPM        *int     `json:"current_rpm,omitempty"`         // 当前分钟 RPM 计数
+}
+
+type modelOption struct {
+	ID          string `json:"id"`
+	Type        string `json:"type"`
+	DisplayName string `json:"display_name"`
+}
+
+func volcengineAvailableModels(account *service.Account) []modelOption {
+	ids := service.VolcengineSupportedModels
+	if account != nil {
+		if mapping := account.GetModelMapping(); len(mapping) > 0 {
+			ids = make([]string, 0, len(mapping))
+			for requestedModel := range mapping {
+				ids = append(ids, requestedModel)
+			}
+			sort.Strings(ids)
+		}
+	}
+
+	models := make([]modelOption, 0, len(ids))
+	for _, id := range ids {
+		models = append(models, modelOption{ID: id, Type: "model", DisplayName: id})
+	}
+	return models
 }
 
 const accountListGroupUngroupedQueryValue = "ungrouped"
@@ -464,6 +495,43 @@ func (h *AccountHandler) GetByID(c *gin.Context) {
 	}
 
 	response.Success(c, h.buildAccountResponseWithRuntime(c.Request.Context(), account))
+}
+
+// RevealAPIKey returns the saved upstream API key for an API-key account.
+// It is intentionally narrower than account export: only api_key is returned,
+// and only after an explicit admin action from the edit form.
+func (h *AccountHandler) RevealAPIKey(c *gin.Context) {
+	accountID, err := strconv.ParseInt(c.Param("id"), 10, 64)
+	if err != nil {
+		response.BadRequest(c, "Invalid account ID")
+		return
+	}
+
+	account, err := h.adminService.GetAccount(c.Request.Context(), accountID)
+	if err != nil {
+		response.ErrorFrom(c, err)
+		return
+	}
+	if account == nil {
+		response.NotFound(c, "Account not found")
+		return
+	}
+	if account.Type != service.AccountTypeAPIKey {
+		response.ErrorFrom(c, infraerrors.BadRequest("NOT_API_KEY_ACCOUNT", "cannot reveal API key for non-API-key account"))
+		return
+	}
+
+	raw, _ := account.Credentials["api_key"].(string)
+	apiKey := strings.TrimSpace(raw)
+	if apiKey == "" {
+		response.ErrorFrom(c, infraerrors.NotFound("API_KEY_NOT_CONFIGURED", "API Key not configured"))
+		return
+	}
+
+	response.Success(c, RevealAccountAPIKeyResponse{
+		APIKey: apiKey,
+		Masked: dto.MaskCredentialString(apiKey),
+	})
 }
 
 // CheckMixedChannel handles checking mixed channel risk for account-group binding.
@@ -2060,6 +2128,14 @@ func (h *AccountHandler) GetAvailableModels(c *gin.Context) {
 	if account.Platform == service.PlatformAntigravity {
 		// 直接复用 antigravity.DefaultModels()，与 /v1/models 端点保持同步
 		response.Success(c, antigravity.DefaultModels())
+		return
+	}
+
+	// Handle Volcengine accounts: expose Ark/Coding Plan models instead of
+	// falling through to Claude defaults. The account test path must exercise the
+	// same requested-model surface the runtime gateway schedules against.
+	if account.IsVolcengine() {
+		response.Success(c, volcengineAvailableModels(account))
 		return
 	}
 

@@ -146,6 +146,18 @@ export async function update(id: number, updates: UpdateAccountRequest): Promise
   return data
 }
 
+export interface RevealAPIKeyResponse {
+  api_key: string
+  masked: string
+}
+
+export async function revealApiKey(id: number): Promise<RevealAPIKeyResponse> {
+  const { data } = await apiClient.get<RevealAPIKeyResponse>(
+    `/admin/accounts/${id}/credentials/api-key`
+  )
+  return data
+}
+
 /**
  * Check mixed-channel risk for account-group binding.
  */
@@ -711,6 +723,7 @@ export const accountsAPI = {
   getById,
   create,
   update,
+  revealApiKey,
   checkMixedChannelRisk,
   delete: deleteAccount,
   toggleStatus,

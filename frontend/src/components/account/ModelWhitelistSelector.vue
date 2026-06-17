@@ -79,6 +79,7 @@
     <!-- Quick Actions -->
     <div class="mb-4 flex flex-wrap gap-2">
       <button
+        v-if="showFillRelated"
         type="button"
         @click="fillRelated"
         class="rounded-lg border border-blue-200 px-3 py-1.5 text-sm text-blue-600 hover:bg-blue-50 dark:border-blue-800 dark:text-blue-400 dark:hover:bg-blue-900/30"
@@ -180,6 +181,10 @@ const normalizedPlatforms = computed(() => {
     )
   )
 })
+
+// 火山方舟隐藏「填充」按钮：其白名单切换时已自动填满 curated 模型，按钮冗余，
+// 且该文案（fillRelatedModels = “同步最新支持模型”）对本地填充操作有误导性。
+const showFillRelated = computed(() => !normalizedPlatforms.value.includes('volcengine'))
 
 const upstreamSyncPlatforms = new Set(['anthropic', 'openai', 'gemini', 'antigravity'])
 const canSyncUpstream = computed(() => {

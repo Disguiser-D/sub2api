@@ -22,7 +22,58 @@ const (
 	PlatformOpenAI      = "openai"
 	PlatformGemini      = "gemini"
 	PlatformAntigravity = "antigravity"
+	PlatformVolcengine  = "volcengine" // 火山方舟 Agent/Coding Plan（伪装成 Kilo Code 走 OpenAI 兼容端点）
 )
+
+// Volcengine (火山方舟) Agent/Coding Plan defaults.
+//
+// 该套餐额度仅允许 AI 编程工具消费，不能用于裸 API 调用，因此转发时必须把请求
+// 伪装成真实编程工具（Kilo Code）。Kilo Code（opencode 内核）通过 OpenAI 兼容端点
+// 接入，对应 /api/coding/v3；Anthropic 兼容端点 /api/coding 则是 Claude Code 的接入方式。
+const (
+	// VolcengineDefaultBaseURL 是火山方舟 Coding Plan 的 OpenAI 兼容 Base URL。
+	// 调用方在其后拼接 /chat/completions。注意：不要使用 /api/v3（不消耗套餐额度且额外计费）。
+	VolcengineDefaultBaseURL = "https://ark.cn-beijing.volces.com/api/coding/v3"
+	// VolcengineDefaultModel 是默认上游模型，也是请求未指定 model 时的兜底。
+	// 必须是 VolcengineSupportedModels 中的一员，以保证默认模型可被调度门控放行。
+	VolcengineDefaultModel = "doubao-seed-2.0-code"
+)
+
+// VolcengineSupportedModels 是火山方舟 Coding Plan 已知可用的 Ark 模型集合。
+// 需与前端 useModelWhitelist.ts 的 volcengineModels 保持一致。
+//
+// 用途：
+//   - 账号未配置 model_mapping（空白名单）时的调度门控——仅这些模型受支持，
+//     其余模型（如未映射的 claude-*）在调度阶段即判为不支持 → 请求失败；
+//   - 空白名单语义下「服务全部已知 Ark 模型」的来源。
+//
+// 需要新增模型时：管理员可直接在账号白名单里加入该模型（走 model_mapping 分支，
+// 无需改代码）；此处仅作为「未配置白名单」时的默认可用集合。
+var VolcengineSupportedModels = []string{
+	"doubao-seed-2.0-code",
+	"doubao-seed-2.0-pro",
+	"doubao-seed-2.0-lite",
+	"doubao-seed-2.0-mini",
+	"minimax-m3",
+	"deepseek-v4-flash",
+	"deepseek-v4-pro",
+	"glm-5.1",
+	"kimi-k2.6",
+}
+
+var volcengineSupportedModelSet = func() map[string]struct{} {
+	set := make(map[string]struct{}, len(VolcengineSupportedModels))
+	for _, m := range VolcengineSupportedModels {
+		set[m] = struct{}{}
+	}
+	return set
+}()
+
+// IsVolcengineSupportedModel 报告 model 是否为已知 Ark 模型（精确匹配）。
+func IsVolcengineSupportedModel(model string) bool {
+	_, ok := volcengineSupportedModelSet[model]
+	return ok
+}
 
 // Account type constants
 const (

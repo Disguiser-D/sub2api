@@ -14,6 +14,7 @@ import (
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
 	"github.com/Wei-Shaw/sub2api/internal/domain"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/kilocode"
 )
 
 type Account struct {
@@ -1133,6 +1134,66 @@ func (a *Account) GetOpenAISessionID() string {
 	return strings.TrimSpace(a.GetExtraString("openai_session_id"))
 }
 
+// IsVolcengine reports whether the account targets the Volcengine (火山方舟)
+// Agent/Coding Plan platform.
+func (a *Account) IsVolcengine() bool {
+	return a.Platform == PlatformVolcengine
+}
+
+// GetVolcengineAPIKey returns the Ark API key (used as the Bearer token).
+func (a *Account) GetVolcengineAPIKey() string {
+	if !a.IsVolcengine() {
+		return ""
+	}
+	if k := strings.TrimSpace(a.GetCredential("api_key")); k != "" {
+		return k
+	}
+	return strings.TrimSpace(a.GetCredential("ark_api_key"))
+}
+
+// GetVolcengineBaseURL returns the OpenAI-compatible base URL (without the
+// /chat/completions suffix), defaulting to the official Coding Plan endpoint.
+func (a *Account) GetVolcengineBaseURL() string {
+	if base := strings.TrimSpace(a.GetCredential("base_url")); base != "" {
+		return strings.TrimRight(base, "/")
+	}
+	if base := strings.TrimSpace(a.GetExtraString("base_url")); base != "" {
+		return strings.TrimRight(base, "/")
+	}
+	return domain.VolcengineDefaultBaseURL
+}
+
+// GetVolcengineModel returns the configured upstream model id, defaulting to
+// VolcengineDefaultModel.
+func (a *Account) GetVolcengineModel() string {
+	if m := strings.TrimSpace(a.GetExtraString("model")); m != "" {
+		return m
+	}
+	if m := strings.TrimSpace(a.GetCredential("model")); m != "" {
+		return m
+	}
+	return domain.VolcengineDefaultModel
+}
+
+// GetVolcengineKiloVariant returns the Kilo Code client variant to impersonate
+// ("cli" or "vscode"), defaulting to "vscode" (the more common client). Both
+// variants egress through the bundled Bun runtime and thus share the SAME TLS
+// fingerprint (kilocode.TLSProfile; mirrored into the DB as "Kilo Code (Bun
+// 1.3.14)"), so the choice only affects labeling, not the wire fingerprint.
+func (a *Account) GetVolcengineKiloVariant() string {
+	v := strings.TrimSpace(a.GetExtraString("kilo_variant"))
+	if v == "" {
+		return string(kilocode.VariantVSCode)
+	}
+	return kilocode.NormalizeVariant(v)
+}
+
+// GetVolcengineUserAgent returns a per-account User-Agent override; "" means use
+// the variant's default Kilo fingerprint.
+func (a *Account) GetVolcengineUserAgent() string {
+	return strings.TrimSpace(a.GetExtraString("user_agent"))
+}
+
 func (a *Account) SupportsOpenAIEndpointCapability(capability OpenAIEndpointCapability) bool {
 	if a == nil {
 		return false
@@ -1577,12 +1638,18 @@ func (a *Account) IsAnthropicOAuthOrSetupToken() bool {
 	return a.Platform == PlatformAnthropic && (a.Type == AccountTypeOAuth || a.Type == AccountTypeSetupToken)
 }
 
-// IsTLSFingerprintEnabled 检查是否启用 TLS 指纹伪装
-// 仅适用于 Anthropic OAuth/SetupToken 类型账号
-// 启用后将模拟 Claude Code (Node.js) 客户端的 TLS 握手特征
+// IsTLSFingerprintEnabled 检查是否启用 TLS 指纹伪装。
+// 适用于：
+//   - Anthropic OAuth/SetupToken 账号（模拟 Claude Code / Node.js 的 TLS 握手特征）。
+//   - Volcengine 火山方舟账号（伪装 Kilo Code 的 Bun 运行时 TLS 握手特征）：
+//     前端创建时默认开启并绑定内置种子模板「Kilo Code (Bun 1.3.14)」(tls_fingerprint_profile_id)，
+//     用户可在下拉框改选或编辑该模板。注：cli 与 vscode 两个变体都通过内置 Bun 出网，
+//     TLS 指纹完全相同，故共用此模板。
+//
+// 均需 Extra["enable_tls_fingerprint"]=true 方才生效。
 func (a *Account) IsTLSFingerprintEnabled() bool {
-	// 仅支持 Anthropic OAuth/SetupToken 账号
-	if !a.IsAnthropicOAuthOrSetupToken() {
+	// 支持 Anthropic OAuth/SetupToken 与 Volcengine 账号
+	if !a.IsAnthropicOAuthOrSetupToken() && !a.IsVolcengine() {
 		return false
 	}
 	if a.Extra == nil {

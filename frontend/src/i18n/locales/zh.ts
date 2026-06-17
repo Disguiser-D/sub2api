@@ -2242,6 +2242,7 @@ export default {
         openai: 'OpenAI',
         gemini: 'Gemini',
         antigravity: 'Antigravity',
+        volcengine: '火山引擎',
       },
       saving: '保存中...',
       noGroups: '暂无分组',
@@ -3303,6 +3304,7 @@ export default {
         anthropic: 'Anthropic',
         gemini: 'Gemini',
         antigravity: 'Antigravity',
+        volcengine: '火山引擎',
       },
       types: {
         oauth: 'OAuth',
@@ -3829,6 +3831,12 @@ export default {
       bedrockApiKeyLeaveEmpty: '留空以保持当前密钥',
       apiKeyIsRequired: 'API Key 是必需的',
       leaveEmptyToKeep: '留空以保持当前密钥',
+      apiKeyMaskedHint: '已保存当前密钥；点击眼睛可查看，直接输入会替换。',
+      apiKeyRevealedHint: '当前正在显示完整密钥；未修改时保存不会覆盖。',
+      apiKeyEditingHint: '保存后将使用输入的新密钥替换当前密钥。',
+      apiKeyRevealFailed: '查看 API Key 失败',
+      showApiKey: '查看 API Key',
+      hideApiKey: '隐藏 API Key',
       // Upstream type
       upstream: {
         baseUrl: '上游 Base URL',
