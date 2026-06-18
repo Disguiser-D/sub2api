@@ -275,3 +275,74 @@ func TestImportDataReusesProxyAndSkipsDefaultGroup(t *testing.T) {
 	require.Len(t, adminSvc.createdAccounts, 1)
 	require.True(t, adminSvc.createdAccounts[0].SkipDefaultGroupBind)
 }
+
+func TestValidateDataAccountRejectsUnsupportedAlibabaAccounts(t *testing.T) {
+	validCookies := map[string]any{"cookies": []map[string]any{{"name": "token", "value": "secret"}}}
+	validExtra := map[string]any{"alibaba_account_type": "qwen_web"}
+
+	tests := []struct {
+		name string
+		item DataAccount
+		want string
+	}{
+		{
+			name: "api key",
+			item: DataAccount{
+				Name:        "ali",
+				Platform:    service.PlatformAlibaba,
+				Type:        service.AccountTypeAPIKey,
+				Credentials: map[string]any{"api_key": "sk"},
+				Extra:       validExtra,
+			},
+			want: "only supports qwen web cookie accounts",
+		},
+		{
+			name: "missing qwen marker",
+			item: DataAccount{
+				Name:        "ali",
+				Platform:    service.PlatformAlibaba,
+				Type:        service.AccountTypeCookie,
+				Credentials: validCookies,
+			},
+			want: "extra.alibaba_account_type=qwen_web",
+		},
+		{
+			name: "missing cookies",
+			item: DataAccount{
+				Name:        "ali",
+				Platform:    service.PlatformAlibaba,
+				Type:        service.AccountTypeCookie,
+				Credentials: map[string]any{"base_url": "https://chat.qwen.ai"},
+				Extra:       validExtra,
+			},
+			want: "cookies are required",
+		},
+		{
+			name: "non canonical platform",
+			item: DataAccount{
+				Name:        "ali",
+				Platform:    " alibaba ",
+				Type:        service.AccountTypeCookie,
+				Credentials: validCookies,
+				Extra:       validExtra,
+			},
+			want: "platform must be exactly alibaba",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := validateDataAccount(tt.item)
+			require.Error(t, err)
+			require.Contains(t, err.Error(), tt.want)
+		})
+	}
+
+	require.NoError(t, validateDataAccount(DataAccount{
+		Name:        "ali",
+		Platform:    service.PlatformAlibaba,
+		Type:        service.AccountTypeCookie,
+		Credentials: validCookies,
+		Extra:       validExtra,
+	}))
+}

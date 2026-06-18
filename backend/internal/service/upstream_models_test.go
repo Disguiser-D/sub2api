@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -16,6 +17,14 @@ func upstreamModelSyncTestConfig() *config.Config {
 	return &config.Config{
 		Security: config.SecurityConfig{
 			URLAllowlist: config.URLAllowlistConfig{Enabled: false},
+		},
+	}
+}
+
+func upstreamModelSyncHTTPTestConfig() *config.Config {
+	return &config.Config{
+		Security: config.SecurityConfig{
+			URLAllowlist: config.URLAllowlistConfig{Enabled: false, AllowInsecureHTTP: true},
 		},
 	}
 }
@@ -35,6 +44,14 @@ func TestBuildGeminiModelsURL(t *testing.T) {
 	require.Equal(t, "https://generativelanguage.googleapis.com/v1beta/models", buildGeminiModelsURL("https://generativelanguage.googleapis.com"))
 	require.Equal(t, "https://generativelanguage.googleapis.com/v1beta/models", buildGeminiModelsURL("https://generativelanguage.googleapis.com/v1beta"))
 	require.Equal(t, "https://generativelanguage.googleapis.com/v1beta/models", buildGeminiModelsURL("https://generativelanguage.googleapis.com/v1beta/models"))
+}
+
+func TestBuildQwenWebModelsURL(t *testing.T) {
+	t.Parallel()
+
+	require.Equal(t, "https://chat.qwen.ai/api/v2/models/", buildQwenWebModelsURL("https://chat.qwen.ai"))
+	require.Equal(t, "https://chat.qwen.ai/api/v2/models/", buildQwenWebModelsURL("https://chat.qwen.ai/api/v2/models"))
+	require.Equal(t, "https://chat.qwen.ai/api/v2/models/", buildQwenWebModelsURL("https://chat.qwen.ai/api/v2/models/"))
 }
 
 func TestExtractUpstreamModelIDs(t *testing.T) {
@@ -59,6 +76,11 @@ func TestExtractUpstreamModelIDs(t *testing.T) {
 			name: "top level array",
 			body: `[{"id":"z-model"},{"name":"models/a-model"}]`,
 			want: []string{"a-model", "z-model"},
+		},
+		{
+			name: "qwen web nested data array",
+			body: `{"success":true,"data":{"data":[{"id":"qwen3.7-plus","name":"Qwen3.7-Plus"},{"id":"qwen3.7-max"},{"id":"qwen3.7-plus"}]}}`,
+			want: []string{"qwen3.7-max", "qwen3.7-plus"},
 		},
 	}
 
@@ -128,6 +150,27 @@ func TestBuildUpstreamModelsRequestsForAPIKeyAccounts(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "https://gateway.example.com/antigravity/v1/models", antigravityReq.URL.String())
 	require.Equal(t, "antigravity-key", antigravityReq.Header.Get("x-api-key"))
+
+	qwenReq, err := svc.buildQwenWebUpstreamModelsRequest(ctx, &Account{
+		Platform: PlatformAlibaba,
+		Type:     AccountTypeCookie,
+		Credentials: map[string]any{
+			"base_url": "https://chat.qwen.ai",
+			"cookies": []qwenWebCookie{
+				{Name: "token", Value: "qwen-token"},
+				{Name: "session", Value: "qwen-session"},
+			},
+		},
+		Extra: map[string]any{"alibaba_account_type": "qwen_web"},
+	})
+	require.NoError(t, err)
+	require.Equal(t, "https://chat.qwen.ai/api/v2/models/", qwenReq.URL.String())
+	require.Equal(t, "application/json", qwenReq.Header.Get("Accept"))
+	require.Equal(t, "https://chat.qwen.ai", qwenReq.Header.Get("Origin"))
+	require.Equal(t, "https://chat.qwen.ai/", qwenReq.Header.Get("Referer"))
+	require.Equal(t, QwenWebClientVersion, qwenReq.Header.Get("Version"))
+	require.Equal(t, "web", qwenReq.Header.Get("source"))
+	require.Equal(t, "token=qwen-token; session=qwen-session", qwenReq.Header.Get("Cookie"))
 }
 
 func TestBuildAntigravityAPIKeyModelsRequestRejectsOfficialCloudCodeBase(t *testing.T) {
@@ -191,6 +234,79 @@ func TestFetchUpstreamSupportedModelsParsesOpenAIResponse(t *testing.T) {
 	require.Equal(t, []string{"gpt-5", "o3"}, models)
 	require.Equal(t, "https://openai.example.com/v1/models", upstream.lastReq.URL.String())
 	require.Equal(t, "Bearer openai-key", upstream.lastReq.Header.Get("Authorization"))
+}
+
+func TestFetchUpstreamSupportedModelsParsesQwenWebResponse(t *testing.T) {
+	t.Parallel()
+
+	var sawRequest bool
+	var server *httptest.Server
+	server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		require.Equal(t, "/api/v2/models/", r.URL.Path)
+		require.Equal(t, "application/json", r.Header.Get("Accept"))
+		require.Equal(t, server.URL, r.Header.Get("Origin"))
+		require.Equal(t, server.URL+"/", r.Header.Get("Referer"))
+		require.Equal(t, QwenWebClientVersion, r.Header.Get("Version"))
+		require.Equal(t, "web", r.Header.Get("source"))
+		require.Equal(t, "token=secret", r.Header.Get("Cookie"))
+		sawRequest = true
+
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"success":true,"data":{"data":[{"id":"qwen3.7-plus"},{"id":"qwen3.7-max"},{"name":"qwen3.7-plus"}]}}`))
+	}))
+	defer server.Close()
+
+	svc := &AccountTestService{
+		cfg: upstreamModelSyncHTTPTestConfig(),
+	}
+
+	models, err := svc.FetchUpstreamSupportedModels(context.Background(), &Account{
+		ID:       9,
+		Platform: PlatformAlibaba,
+		Type:     AccountTypeCookie,
+		Credentials: map[string]any{
+			"base_url": server.URL,
+			"cookies":  []qwenWebCookie{{Name: "token", Value: "secret"}},
+		},
+		Extra: map[string]any{"alibaba_account_type": "qwen_web"},
+	})
+	require.NoError(t, err)
+	require.Equal(t, []string{"qwen3.7-max", "qwen3.7-plus"}, models)
+	require.True(t, sawRequest)
+}
+
+func TestFetchUpstreamSupportedModelsParsesQwenWebResponseWithoutCookies(t *testing.T) {
+	t.Parallel()
+
+	var sawRequest bool
+	var server *httptest.Server
+	server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		require.Equal(t, "/api/v2/models/", r.URL.Path)
+		require.Equal(t, server.URL, r.Header.Get("Origin"))
+		require.Equal(t, "", r.Header.Get("Cookie"))
+		sawRequest = true
+
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"success":true,"data":{"data":[{"id":"qwen3.7-plus"}]}}`))
+	}))
+	defer server.Close()
+
+	svc := &AccountTestService{
+		cfg: upstreamModelSyncHTTPTestConfig(),
+	}
+
+	models, err := svc.FetchUpstreamSupportedModels(context.Background(), &Account{
+		ID:       10,
+		Platform: PlatformAlibaba,
+		Type:     AccountTypeCookie,
+		Credentials: map[string]any{
+			"base_url": server.URL,
+		},
+		Extra: map[string]any{"alibaba_account_type": "qwen_web"},
+	})
+	require.NoError(t, err)
+	require.Equal(t, []string{"qwen3.7-plus"}, models)
+	require.True(t, sawRequest)
 }
 
 func TestFetchUpstreamSupportedModelsDoesNotExposeUpstreamBody(t *testing.T) {

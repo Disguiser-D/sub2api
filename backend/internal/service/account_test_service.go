@@ -102,6 +102,10 @@ var accountTestRoutes = []accountTestRoute{
 		match: func(account *Account) bool { return account.IsVolcengine() },
 		run:   runVolcengineAccountTest,
 	},
+	{
+		match: func(account *Account) bool { return account.IsAlibabaQwenWeb() },
+		run:   runQwenWebAccountTest,
+	},
 }
 
 // NewAccountTestService creates a new AccountTestService
@@ -243,6 +247,10 @@ func runAntigravityAccountTest(s *AccountTestService, c *gin.Context, account *A
 
 func runVolcengineAccountTest(s *AccountTestService, c *gin.Context, account *Account, req accountTestRequest) error {
 	return s.testVolcengineAccountConnection(c, account, req.ModelID, req.Prompt)
+}
+
+func runQwenWebAccountTest(s *AccountTestService, c *gin.Context, account *Account, req accountTestRequest) error {
+	return s.testQwenWebAccountConnection(c, account, req.ModelID, req.Prompt)
 }
 
 // testClaudeAccountConnection tests an Anthropic Claude account's connection

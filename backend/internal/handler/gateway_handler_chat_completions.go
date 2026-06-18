@@ -258,6 +258,8 @@ func (h *GatewayHandler) ChatCompletions(c *gin.Context) {
 		} else if account.Platform == service.PlatformVolcengine {
 			// 火山方舟 Coding Plan：伪装成 Kilo Code 走 OpenAI 兼容端点转发
 			result, err = h.gatewayService.ForwardVolcengineFromChatCompletions(c.Request.Context(), c, account, forwardBody)
+		} else if account.IsAlibabaQwenWeb() {
+			result, err = h.gatewayService.ForwardQwenWebFromChatCompletions(c.Request.Context(), c, account, forwardBody)
 		} else {
 			result, err = h.gatewayService.ForwardAsChatCompletions(c.Request.Context(), c, account, forwardBody, parsedReq)
 		}

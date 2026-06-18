@@ -1134,6 +1134,47 @@ func (a *Account) GetOpenAISessionID() string {
 	return strings.TrimSpace(a.GetExtraString("openai_session_id"))
 }
 
+func (a *Account) IsAlibaba() bool {
+	return a.Platform == PlatformAlibaba
+}
+
+func (a *Account) IsAlibabaQwenWeb() bool {
+	if a == nil || a.Platform != PlatformAlibaba || a.Type != AccountTypeCookie {
+		return false
+	}
+	return strings.TrimSpace(a.GetExtraString("alibaba_account_type")) == "qwen_web"
+}
+
+func (a *Account) GetQwenWebBaseURL() string {
+	if base := strings.TrimSpace(a.GetCredential("base_url")); base != "" {
+		return strings.TrimRight(base, "/")
+	}
+	if base := strings.TrimSpace(a.GetExtraString("base_url")); base != "" {
+		return strings.TrimRight(base, "/")
+	}
+	return QwenWebDefaultBaseURL
+}
+
+func (a *Account) GetQwenWebChatMode() string {
+	if mode := strings.TrimSpace(a.GetExtraString("chat_mode")); mode != "" {
+		return mode
+	}
+	if mode := strings.TrimSpace(a.GetCredential("chat_mode")); mode != "" {
+		return mode
+	}
+	return QwenWebDefaultChatMode
+}
+
+func (a *Account) GetQwenWebChatType() string {
+	if chatType := strings.TrimSpace(a.GetExtraString("chat_type")); chatType != "" {
+		return chatType
+	}
+	if chatType := strings.TrimSpace(a.GetCredential("chat_type")); chatType != "" {
+		return chatType
+	}
+	return QwenWebDefaultChatType
+}
+
 // IsVolcengine reports whether the account targets the Volcengine (火山方舟)
 // Agent/Coding Plan platform.
 func (a *Account) IsVolcengine() bool {

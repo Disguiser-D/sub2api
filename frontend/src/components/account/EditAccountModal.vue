@@ -26,6 +26,44 @@
         <p class="input-hint">{{ t('admin.accounts.notesHint') }}</p>
       </div>
 
+      <!-- Alibaba Qwen Web fields -->
+      <div v-if="account.platform === 'alibaba' && account.type === 'cookie'" class="space-y-4">
+        <div>
+          <label class="input-label">{{ t('admin.accounts.baseUrl') }}</label>
+          <input
+            v-model="qwenBaseUrl"
+            type="text"
+            class="input"
+            :placeholder="QWEN_WEB_BASE_URL"
+          />
+          <p class="input-hint">{{ t('admin.accounts.alibaba.baseUrlHint') }}</p>
+        </div>
+        <div class="border-t border-gray-200 pt-4 dark:border-dark-600">
+          <label class="input-label">{{ t('admin.accounts.modelRestriction') }}</label>
+          <p class="mb-3 text-xs text-gray-500 dark:text-gray-400">
+            选择该账号可服务的 Qwen Web 模型。请求必须显式携带 model，未选中的模型不会调度到该账号。
+          </p>
+          <ModelWhitelistSelector
+            v-model="qwenAllowedModels"
+            platform="alibaba"
+            :account-id="account?.id"
+          />
+          <p class="text-xs text-gray-500 dark:text-gray-400">
+            {{ t('admin.accounts.selectedModels', { count: qwenAllowedModels.length }) }}
+          </p>
+        </div>
+        <div>
+          <label class="input-label">{{ t('admin.accounts.alibaba.cookiesJsonOptional') }}</label>
+          <textarea
+            v-model="qwenCookiesInput"
+            rows="7"
+            class="input font-mono text-xs"
+            :placeholder="QWEN_COOKIE_JSON_PLACEHOLDER"
+          ></textarea>
+          <p class="input-hint">{{ t('admin.accounts.alibaba.cookiesEditHint') }}</p>
+        </div>
+      </div>
+
       <!-- API Key fields (only for apikey type) -->
       <div v-if="account.type === 'apikey'" class="space-y-4">
         <div>
@@ -2470,6 +2508,12 @@ import GroupSelector from '@/components/common/GroupSelector.vue'
 import ModelWhitelistSelector from '@/components/account/ModelWhitelistSelector.vue'
 import QuotaLimitCard from '@/components/account/QuotaLimitCard.vue'
 import { applyInterceptWarmup } from '@/components/account/credentialsBuilder'
+import {
+  QWEN_COOKIE_JSON_PLACEHOLDER,
+  QWEN_WEB_BASE_URL,
+  buildQwenWebExtra,
+  parseQwenCookieInput
+} from '@/components/account/qwenCookie'
 import { formatDateTime, formatDateTimeLocalInput, parseDateTimeLocalInput } from '@/utils/format'
 import { maskApiKey } from '@/utils/maskApiKey'
 import { createStableObjectKeyResolver } from '@/utils/stableObjectKey'
@@ -2514,6 +2558,7 @@ const baseUrlHint = computed(() => {
   if (!props.account) return t('admin.accounts.baseUrlHint')
   if (props.account.platform === 'openai') return t('admin.accounts.openai.baseUrlHint')
   if (props.account.platform === 'gemini') return t('admin.accounts.gemini.baseUrlHint')
+  if (props.account.platform === 'alibaba') return t('admin.accounts.alibaba.baseUrlHint')
   return t('admin.accounts.baseUrlHint')
 })
 
@@ -2581,6 +2626,9 @@ const apiKeySavedVisible = ref(false)
 const apiKeyInputVisible = ref(false)
 const apiKeyRevealLoading = ref(false)
 const revealedApiKey = ref('')
+const qwenBaseUrl = ref(QWEN_WEB_BASE_URL)
+const qwenCookiesInput = ref('')
+const qwenAllowedModels = ref<string[]>([...getModelsByPlatform('alibaba')])
 // Volcengine (火山方舟) 专属：兜底默认模型 + Kilo 客户端伪装
 const editVolcengineModel = ref('doubao-seed-2.0-code')
 const editVolcengineKiloVariant = ref<'cli' | 'vscode'>('vscode')
@@ -3140,6 +3188,9 @@ const syncFormFromAccount = (newAccount: Account | null) => {
   editVertexProjectId.value = ''
   editVertexClientEmail.value = ''
   editVertexLocation.value = 'us-central1'
+  qwenBaseUrl.value = QWEN_WEB_BASE_URL
+  qwenCookiesInput.value = ''
+  qwenAllowedModels.value = [...getModelsByPlatform('alibaba')]
 
   // Load mixed scheduling setting (only for antigravity accounts)
   mixedScheduling.value = false
@@ -3220,6 +3271,15 @@ const syncFormFromAccount = (newAccount: Account | null) => {
     } else {
       webSearchEmulationMode.value = 'default'
     }
+  }
+
+  if (newAccount.platform === 'alibaba' && newAccount.type === 'cookie') {
+    qwenBaseUrl.value = (credentials?.base_url as string) || QWEN_WEB_BASE_URL
+    const splitQwenMapping = splitModelMappingObject(credentials?.model_mapping as Record<string, unknown> | undefined)
+    qwenAllowedModels.value = splitQwenMapping.allowedModels.length > 0
+      ? splitQwenMapping.allowedModels
+      : [...getModelsByPlatform('alibaba')]
+    qwenCookiesInput.value = ''
   }
 
   // Load quota limit for apikey/bedrock accounts (bedrock quota is also loaded in its own branch above)
@@ -4104,6 +4164,46 @@ const handleSubmit = async () => {
         return
       }
 
+      updatePayload.credentials = newCredentials
+    } else if (props.account.platform === 'alibaba' && props.account.type === 'cookie') {
+      const currentCredentials = (props.account.credentials as Record<string, unknown>) || {}
+      const newCredentials: Record<string, unknown> = { ...currentCredentials }
+      delete newCredentials.cookies
+
+      const baseUrl = qwenBaseUrl.value.trim() || QWEN_WEB_BASE_URL
+      newCredentials.base_url = baseUrl
+
+      if (qwenCookiesInput.value.trim()) {
+        const parsedCookies = parseQwenCookieInput(qwenCookiesInput.value, baseUrl)
+        if (!parsedCookies) {
+          appStore.showError(t('admin.accounts.alibaba.cookiesInvalid'))
+          return
+        }
+        if (parsedCookies.source === 'raw') {
+          appStore.showInfo(t('admin.accounts.alibaba.rawCookieAccepted'))
+        }
+        newCredentials.cookies = parsedCookies.cookies
+      }
+
+      if (!applyTempUnschedConfig(newCredentials)) {
+        return
+      }
+
+      const modelMapping = buildModelMappingObject('whitelist', qwenAllowedModels.value, [])
+      if (!modelMapping) {
+        appStore.showError(t('admin.accounts.pleaseSelectAtLeastOneModel'))
+        return
+      }
+      newCredentials.model_mapping = modelMapping
+
+      const newExtra = {
+        ...((updatePayload.extra as Record<string, unknown>) || (props.account.extra as Record<string, unknown>) || {}),
+        ...buildQwenWebExtra()
+      }
+      delete newExtra.default_model
+      delete newExtra.chat_mode
+      delete newExtra.chat_type
+      updatePayload.extra = newExtra
       updatePayload.credentials = newCredentials
     } else {
       // For oauth/setup-token types, only update intercept_warmup_requests if changed

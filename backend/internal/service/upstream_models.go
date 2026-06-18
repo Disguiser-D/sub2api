@@ -85,6 +85,10 @@ func (s *AccountTestService) FetchUpstreamSupportedModels(ctx context.Context, a
 		return s.fetchAntigravityOAuthUpstreamModels(ctx, account)
 	}
 
+	if account.IsAlibabaQwenWeb() {
+		return s.fetchQwenWebUpstreamModels(ctx, account)
+	}
+
 	if s.httpUpstream == nil {
 		return nil, newUpstreamModelSyncConfigError("Upstream HTTP client is not configured", nil)
 	}
@@ -131,6 +135,8 @@ func (s *AccountTestService) buildUpstreamModelsRequest(ctx context.Context, acc
 	switch {
 	case account.Platform == PlatformAntigravity:
 		return s.buildAntigravityAPIKeyModelsRequest(ctx, account)
+	case account.IsAlibabaQwenWeb():
+		return s.buildQwenWebUpstreamModelsRequest(ctx, account)
 	case account.IsOpenAI():
 		return s.buildOpenAIUpstreamModelsRequest(ctx, account)
 	case account.IsGemini():
@@ -247,6 +253,32 @@ func (s *AccountTestService) buildAntigravityAPIKeyModelsRequest(ctx context.Con
 	return req, nil
 }
 
+func (s *AccountTestService) buildQwenWebUpstreamModelsRequest(ctx context.Context, account *Account) (*http.Request, error) {
+	if !account.IsAlibabaQwenWeb() {
+		return nil, newUpstreamModelSyncUnsupportedError(
+			fmt.Sprintf("Unsupported Alibaba account type for upstream model sync: %s", account.Type), nil,
+		)
+	}
+
+	baseURL := account.GetQwenWebBaseURL()
+	normalizedBaseURL, err := s.validateUpstreamBaseURL(baseURL)
+	if err != nil {
+		return nil, newUpstreamModelSyncConfigError("Invalid Qwen Web base URL", err)
+	}
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, buildQwenWebModelsURL(normalizedBaseURL), nil)
+	if err != nil {
+		return nil, newUpstreamModelSyncConfigError("Invalid Qwen Web model list URL", err)
+	}
+	for key, value := range qwenWebAuthHeaders(normalizedBaseURL) {
+		req.Header.Set(key, value)
+	}
+	if cookieHeader := qwenWebCookieHeader(account); cookieHeader != "" {
+		req.Header.Set("Cookie", cookieHeader)
+	}
+	return req, nil
+}
+
 func (s *AccountTestService) buildOpenAIUpstreamModelsRequest(ctx context.Context, account *Account) (*http.Request, error) {
 	if account.Type != AccountTypeAPIKey {
 		return nil, newUpstreamModelSyncUnsupportedError(
@@ -357,6 +389,41 @@ func (s *AccountTestService) fetchAntigravityOAuthUpstreamModels(ctx context.Con
 	return dedupeAndSortModelIDs(models), nil
 }
 
+func (s *AccountTestService) fetchQwenWebUpstreamModels(ctx context.Context, account *Account) ([]string, error) {
+	baseURL := account.GetQwenWebBaseURL()
+	normalizedBaseURL, err := s.validateUpstreamBaseURL(baseURL)
+	if err != nil {
+		return nil, newUpstreamModelSyncConfigError("Invalid Qwen Web base URL", err)
+	}
+
+	client, err := newQwenWebModelListClientForAccount(account)
+	if err != nil {
+		return nil, newUpstreamModelSyncConfigError("Failed to configure Qwen Web model client", err)
+	}
+	body, statusCode, err := client.FetchModels(ctx, normalizedBaseURL)
+	if err != nil {
+		return nil, newUpstreamModelSyncUpstreamError("Failed to request upstream model list", err)
+	}
+	if int64(len(body)) > upstreamModelsBodyLimit {
+		return nil, newUpstreamModelSyncUpstreamError("Upstream model list response is too large", fmt.Errorf("response exceeds %d bytes", upstreamModelsBodyLimit))
+	}
+	if statusCode < http.StatusOK || statusCode >= http.StatusMultipleChoices {
+		return nil, newUpstreamModelSyncUpstreamError(
+			fmt.Sprintf("Upstream model list request failed with HTTP %d", statusCode),
+			fmt.Errorf("upstream model list returned HTTP %d", statusCode),
+		)
+	}
+
+	models, err := extractUpstreamModelIDs(body)
+	if err != nil {
+		return nil, newUpstreamModelSyncUpstreamError("Upstream model list response was not valid JSON", err)
+	}
+	if len(models) == 0 {
+		return nil, newUpstreamModelSyncUpstreamError("Upstream returned no supported models", nil)
+	}
+	return models, nil
+}
+
 func (s *AccountTestService) doUpstreamModelsRequest(req *http.Request, proxyURL string, account *Account) (*http.Response, error) {
 	if s.tlsFPProfileService == nil {
 		return s.httpUpstream.DoWithTLS(req, proxyURL, account.ID, account.Concurrency, nil)
@@ -404,47 +471,87 @@ func buildGeminiModelsURL(base string) string {
 	return normalized + "/v1beta/models"
 }
 
+func buildQwenWebModelsURL(base string) string {
+	normalized := strings.TrimRight(strings.TrimSpace(base), "/")
+	if strings.HasSuffix(normalized, "/api/v2/models") {
+		return normalized + "/"
+	}
+	return normalized + "/api/v2/models/"
+}
+
+func qwenWebCookieHeader(account *Account) string {
+	cookies, _, err := qwenWebCookiesFromAccount(account)
+	if err != nil || len(cookies) == 0 {
+		return ""
+	}
+	pairs := make([]string, 0, len(cookies))
+	for _, cookie := range cookies {
+		name := strings.TrimSpace(cookie.Name)
+		if name == "" || cookie.Value == "" {
+			continue
+		}
+		pairs = append(pairs, name+"="+cookie.Value)
+	}
+	return strings.Join(pairs, "; ")
+}
+
 type upstreamModelEntry struct {
 	ID   string `json:"id"`
 	Name string `json:"name"`
 }
 
 func extractUpstreamModelIDs(body []byte) ([]string, error) {
-	var response struct {
-		Data   []upstreamModelEntry `json:"data"`
-		Models []upstreamModelEntry `json:"models"`
+	var raw json.RawMessage
+	if err := json.Unmarshal(body, &raw); err != nil {
+		return nil, fmt.Errorf("parse upstream model list: %w", err)
 	}
-	if err := json.Unmarshal(body, &response); err != nil {
-		var arrayResponse []upstreamModelEntry
-		if arrayErr := json.Unmarshal(body, &arrayResponse); arrayErr != nil {
-			return nil, fmt.Errorf("parse upstream model list: %w", err)
-		}
+	return dedupeAndSortModelIDs(extractUpstreamModelIDsFromRaw(raw)), nil
+}
 
-		models := make([]string, 0, len(arrayResponse))
-		for _, entry := range arrayResponse {
+func extractUpstreamModelIDsFromRaw(raw json.RawMessage) []string {
+	trimmed := strings.TrimSpace(string(raw))
+	if trimmed == "" || trimmed == "null" {
+		return nil
+	}
+
+	if strings.HasPrefix(trimmed, "[") {
+		var entries []upstreamModelEntry
+		if err := json.Unmarshal(raw, &entries); err != nil {
+			return nil
+		}
+		models := make([]string, 0, len(entries))
+		for _, entry := range entries {
 			models = append(models, upstreamModelEntryID(entry))
 		}
-		return dedupeAndSortModelIDs(models), nil
+		return models
 	}
 
-	models := make([]string, 0, len(response.Data)+len(response.Models))
-	for _, entry := range response.Data {
-		models = append(models, upstreamModelEntryID(entry))
-	}
-	for _, entry := range response.Models {
-		models = append(models, upstreamModelEntryID(entry))
+	if !strings.HasPrefix(trimmed, "{") {
+		return nil
 	}
 
-	if len(models) == 0 {
-		var arrayResponse []upstreamModelEntry
-		if err := json.Unmarshal(body, &arrayResponse); err == nil {
-			for _, entry := range arrayResponse {
-				models = append(models, upstreamModelEntryID(entry))
-			}
+	var nested struct {
+		Data   json.RawMessage `json:"data"`
+		Models json.RawMessage `json:"models"`
+	}
+	if err := json.Unmarshal(raw, &nested); err == nil {
+		models := make([]string, 0)
+		if len(nested.Data) > 0 {
+			models = append(models, extractUpstreamModelIDsFromRaw(nested.Data)...)
+		}
+		if len(nested.Models) > 0 {
+			models = append(models, extractUpstreamModelIDsFromRaw(nested.Models)...)
+		}
+		if len(models) > 0 {
+			return models
 		}
 	}
 
-	return dedupeAndSortModelIDs(models), nil
+	var entry upstreamModelEntry
+	if err := json.Unmarshal(raw, &entry); err != nil {
+		return nil
+	}
+	return []string{upstreamModelEntryID(entry)}
 }
 
 func upstreamModelEntryID(entry upstreamModelEntry) string {

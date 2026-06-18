@@ -3139,6 +3139,7 @@ const platformOptions = computed(() => [
   { value: "gemini", label: "Gemini" },
   { value: "antigravity", label: "Antigravity" },
   { value: "volcengine", label: "Volcengine" },
+  { value: "alibaba", label: "Alibaba" },
 ]);
 
 const platformFilterOptions = computed(() => [
@@ -3148,6 +3149,7 @@ const platformFilterOptions = computed(() => [
   { value: "gemini", label: "Gemini" },
   { value: "antigravity", label: "Antigravity" },
   { value: "volcengine", label: "Volcengine" },
+  { value: "alibaba", label: "Alibaba" },
 ]);
 
 const editStatusOptions = computed(() => [

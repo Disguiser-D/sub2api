@@ -110,7 +110,11 @@ backend/data/
 # ===================
 backend/config.yaml
 deploy/config.yaml
+config.yaml
 backend/.installed
+.installed
+.sub2api.pid
+data/
 
 # ===================
 # 其他

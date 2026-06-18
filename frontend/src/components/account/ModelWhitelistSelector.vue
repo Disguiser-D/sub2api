@@ -150,7 +150,9 @@ const props = defineProps<{
     platform: string
     type: string
     base_url?: string
-    api_key: string
+    api_key?: string
+    cookies?: unknown
+    cookie?: string
   }
 }>()
 
@@ -186,7 +188,7 @@ const normalizedPlatforms = computed(() => {
 // 且该文案（fillRelatedModels = “同步最新支持模型”）对本地填充操作有误导性。
 const showFillRelated = computed(() => !normalizedPlatforms.value.includes('volcengine'))
 
-const upstreamSyncPlatforms = new Set(['anthropic', 'openai', 'gemini', 'antigravity'])
+const upstreamSyncPlatforms = new Set(['anthropic', 'openai', 'gemini', 'antigravity', 'alibaba'])
 const canSyncUpstream = computed(() => {
   if (props.accountId) {
     if (normalizedPlatforms.value.length === 0) return true

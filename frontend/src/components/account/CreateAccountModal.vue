@@ -70,7 +70,7 @@
       <!-- Platform Selection - Segmented Control Style -->
       <div>
         <label class="input-label">{{ t('admin.accounts.platform') }}</label>
-        <div class="mt-2 flex rounded-lg bg-gray-100 p-1 dark:bg-dark-700" data-tour="account-form-platform">
+        <div class="mt-2 grid grid-cols-2 gap-1 rounded-lg bg-gray-100 p-1 sm:grid-cols-3 lg:grid-cols-6 dark:bg-dark-700" data-tour="account-form-platform">
           <button
             type="button"
             @click="form.platform = 'anthropic'"
@@ -160,6 +160,104 @@
             <svg class="h-4 w-4" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2 2 22h20L12 2zm0 4.5 7 13.5H5l7-13.5z" /></svg>
             Volcengine
           </button>
+          <button
+            type="button"
+            @click="form.platform = 'alibaba'"
+            :class="[
+              'flex flex-1 items-center justify-center gap-2 rounded-md px-4 py-2.5 text-sm font-medium transition-all',
+              form.platform === 'alibaba'
+                ? 'bg-white text-teal-600 shadow-sm dark:bg-dark-600 dark:text-teal-400'
+                : 'text-gray-600 hover:text-gray-900 dark:text-gray-400 dark:hover:text-gray-200'
+            ]"
+          >
+            <Icon name="cloud" size="sm" />
+            Alibaba
+          </button>
+        </div>
+      </div>
+
+      <!-- Account Type Selection (Alibaba) -->
+      <div v-if="form.platform === 'alibaba'">
+        <label class="input-label">{{ t('admin.accounts.accountType') }}</label>
+        <div class="mt-2 grid grid-cols-1 gap-3 sm:grid-cols-2" data-tour="account-form-type">
+          <button
+            type="button"
+            @click="alibabaAccountType = 'qwen_web'"
+            :class="[
+              'flex items-center gap-3 rounded-lg border-2 p-3 text-left transition-all',
+              alibabaAccountType === 'qwen_web'
+                ? 'border-teal-500 bg-teal-50 dark:bg-teal-900/20'
+                : 'border-gray-200 hover:border-teal-300 dark:border-dark-600 dark:hover:border-teal-700'
+            ]"
+          >
+            <div
+              :class="[
+                'flex h-8 w-8 shrink-0 items-center justify-center rounded-lg',
+                alibabaAccountType === 'qwen_web'
+                  ? 'bg-teal-500 text-white'
+                  : 'bg-gray-100 text-gray-500 dark:bg-dark-600 dark:text-gray-400'
+              ]"
+            >
+              <Icon name="cloud" size="sm" />
+            </div>
+            <div>
+              <span class="block text-sm font-medium text-gray-900 dark:text-white">{{ t('admin.accounts.alibaba.qwenWebTitle') }}</span>
+              <span class="text-xs text-gray-500 dark:text-gray-400">{{ t('admin.accounts.alibaba.qwenWebDesc') }}</span>
+            </div>
+          </button>
+
+          <button
+            type="button"
+            disabled
+            class="flex cursor-not-allowed items-center gap-3 rounded-lg border-2 border-gray-200 p-3 text-left opacity-60 dark:border-dark-600"
+          >
+            <div class="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-gray-100 text-gray-500 dark:bg-dark-600 dark:text-gray-400">
+              <Icon name="cloud" size="sm" />
+            </div>
+            <div>
+              <span class="block text-sm font-medium text-gray-900 dark:text-white">{{ t('admin.accounts.alibaba.aliyunTitle') }}</span>
+              <span class="text-xs text-gray-500 dark:text-gray-400">{{ t('admin.accounts.alibaba.aliyunDesc') }}</span>
+            </div>
+          </button>
+        </div>
+      </div>
+
+      <!-- Alibaba Qwen Web credentials -->
+      <div v-if="form.platform === 'alibaba' && alibabaAccountType === 'qwen_web'" class="space-y-4">
+        <div>
+          <label class="input-label">{{ t('admin.accounts.baseUrl') }}</label>
+          <input
+            v-model="qwenBaseUrl"
+            type="text"
+            class="input"
+            :placeholder="QWEN_WEB_BASE_URL"
+          />
+          <p class="input-hint">{{ t('admin.accounts.alibaba.baseUrlHint') }}</p>
+        </div>
+        <div class="border-t border-gray-200 pt-4 dark:border-dark-600">
+          <label class="input-label">{{ t('admin.accounts.modelRestriction') }}</label>
+          <p class="mb-3 text-xs text-gray-500 dark:text-gray-400">
+            选择该账号可服务的 Qwen Web 模型。请求必须显式携带 model，未选中的模型不会调度到该账号。
+          </p>
+          <ModelWhitelistSelector
+            v-model="qwenAllowedModels"
+            platform="alibaba"
+            :sync-credentials="qwenSyncPreviewCredentials"
+          />
+          <p class="text-xs text-gray-500 dark:text-gray-400">
+            {{ t('admin.accounts.selectedModels', { count: qwenAllowedModels.length }) }}
+          </p>
+        </div>
+        <div>
+          <label class="input-label">{{ t('admin.accounts.alibaba.cookiesJson') }}</label>
+          <textarea
+            v-model="qwenCookiesInput"
+            rows="7"
+            required
+            class="input font-mono text-xs"
+            :placeholder="QWEN_COOKIE_JSON_PLACEHOLDER"
+          ></textarea>
+          <p class="input-hint">{{ t('admin.accounts.alibaba.cookiesHint') }}</p>
         </div>
       </div>
 
@@ -3147,8 +3245,8 @@
   <BaseDialog
     :show="showGeminiHelpDialog"
     :title="t('admin.accounts.gemini.helpDialog.title')"
+    width="wide"
     @close="showGeminiHelpDialog = false"
-    max-width="max-w-3xl"
   >
     <div class="space-y-6">
       <!-- Setup Guide Section -->
@@ -3419,6 +3517,12 @@ import GroupSelector from '@/components/common/GroupSelector.vue'
 import ModelWhitelistSelector from '@/components/account/ModelWhitelistSelector.vue'
 import QuotaLimitCard from '@/components/account/QuotaLimitCard.vue'
 import { applyInterceptWarmup } from '@/components/account/credentialsBuilder'
+import {
+  QWEN_COOKIE_JSON_PLACEHOLDER,
+  QWEN_WEB_BASE_URL,
+  buildQwenWebExtra,
+  parseQwenCookieInput
+} from '@/components/account/qwenCookie'
 import { formatDateTimeLocalInput, parseDateTimeLocalInput } from '@/utils/format'
 import { createStableObjectKeyResolver } from '@/utils/stableObjectKey'
 import { VERTEX_LOCATION_OPTIONS } from '@/constants/account'
@@ -3622,6 +3726,29 @@ const allowOverages = ref(false) // For antigravity accounts: enable AI Credits 
 const antigravityAccountType = ref<'oauth' | 'upstream'>('oauth') // For antigravity: oauth or upstream
 const upstreamBaseUrl = ref('') // For upstream type: base URL
 const upstreamApiKey = ref('') // For upstream type: API key
+// Alibaba Qwen Web account fields
+const alibabaAccountType = ref<'qwen_web' | 'aliyun'>('qwen_web')
+const qwenBaseUrl = ref(QWEN_WEB_BASE_URL)
+const qwenCookiesInput = ref('')
+const qwenAllowedModels = ref<string[]>([...getModelsByPlatform('alibaba')])
+const qwenSyncPreviewCredentials = computed(() => {
+  const baseUrl = qwenBaseUrl.value.trim() || QWEN_WEB_BASE_URL
+  const credentials: {
+    platform: string
+    type: string
+    base_url: string
+    cookies?: unknown
+  } = {
+    platform: 'alibaba',
+    type: 'cookie',
+    base_url: baseUrl
+  }
+  const parsedCookies = parseQwenCookieInput(qwenCookiesInput.value, baseUrl)
+  if (parsedCookies) {
+    credentials.cookies = parsedCookies.cookies
+  }
+  return credentials
+})
 // Volcengine (火山方舟) Coding Plan account fields
 const volcengineBaseUrl = ref('https://ark.cn-beijing.volces.com/api/coding/v3')
 const volcengineApiKey = ref('')
@@ -3893,6 +4020,10 @@ const form = reactive({
 
 // Helper to check if current type needs OAuth flow
 const isOAuthFlow = computed(() => {
+  // Alibaba Qwen Web 通过 Cookie 直接创建，无 OAuth 流程
+  if (form.platform === 'alibaba') {
+    return false
+  }
   // Volcengine 仅支持 API Key，无 OAuth 流程
   if (form.platform === 'volcengine') {
     return false
@@ -3967,8 +4098,12 @@ watch(
 
 // Sync form.type based on accountCategory, addMethod, and platform-specific type
 watch(
-  [accountCategory, addMethod, antigravityAccountType, () => form.platform],
+  [accountCategory, addMethod, antigravityAccountType, alibabaAccountType, () => form.platform],
   ([category, method, agType]) => {
+    if (form.platform === 'alibaba') {
+      form.type = 'cookie'
+      return
+    }
     // Antigravity upstream 类型（实际创建为 apikey）
     if (form.platform === 'antigravity' && agType === 'upstream') {
       form.type = 'apikey'
@@ -4000,10 +4135,18 @@ watch(
         ? 'https://api.openai.com'
         : newPlatform === 'gemini'
           ? 'https://generativelanguage.googleapis.com'
-          : 'https://api.anthropic.com'
+          : newPlatform === 'alibaba'
+            ? QWEN_WEB_BASE_URL
+            : 'https://api.anthropic.com'
     // Clear model-related settings
     allowedModels.value = []
     modelMappings.value = []
+    if (newPlatform === 'alibaba') {
+      accountCategory.value = 'oauth-based'
+      alibabaAccountType.value = 'qwen_web'
+      qwenBaseUrl.value = qwenBaseUrl.value || QWEN_WEB_BASE_URL
+      qwenAllowedModels.value = [...getModelsByPlatform('alibaba')]
+    }
     // Volcengine: 仅 API Key 账号，强制 apikey 类型并填充 Coding Plan 端点
     if (newPlatform === 'volcengine') {
       accountCategory.value = 'apikey'
@@ -4425,6 +4568,10 @@ const resetForm = () => {
   addMethod.value = 'oauth'
   apiKeyBaseUrl.value = 'https://api.anthropic.com'
   apiKeyValue.value = ''
+  alibabaAccountType.value = 'qwen_web'
+  qwenBaseUrl.value = QWEN_WEB_BASE_URL
+  qwenCookiesInput.value = ''
+  qwenAllowedModels.value = [...getModelsByPlatform('alibaba')]
   volcengineBaseUrl.value = 'https://ark.cn-beijing.volces.com/api/coding/v3'
   volcengineApiKey.value = ''
   volcengineModel.value = 'doubao-seed-2.0-code'
@@ -4695,6 +4842,42 @@ const handleSubmit = async () => {
       return
     }
     step.value = 2
+    return
+  }
+
+  if (form.platform === 'alibaba') {
+    if (!form.name.trim()) {
+      appStore.showError(t('admin.accounts.pleaseEnterAccountName'))
+      return
+    }
+    if (alibabaAccountType.value !== 'qwen_web') {
+      appStore.showError(t('admin.accounts.alibaba.aliyunNotImplemented'))
+      return
+    }
+    const baseUrl = qwenBaseUrl.value.trim() || QWEN_WEB_BASE_URL
+    const parsedCookies = parseQwenCookieInput(qwenCookiesInput.value, baseUrl)
+    if (!parsedCookies) {
+      appStore.showError(t('admin.accounts.alibaba.cookiesInvalid'))
+      return
+    }
+    if (parsedCookies.source === 'raw') {
+      appStore.showInfo(t('admin.accounts.alibaba.rawCookieAccepted'))
+    }
+    const modelMapping = buildModelMappingObject('whitelist', qwenAllowedModels.value, [])
+    if (!modelMapping) {
+      appStore.showError(t('admin.accounts.pleaseSelectAtLeastOneModel'))
+      return
+    }
+    await createAccountAndFinish(
+      'alibaba',
+      'cookie',
+      {
+        base_url: baseUrl,
+        cookies: parsedCookies.cookies,
+        model_mapping: modelMapping
+      },
+      buildQwenWebExtra()
+    )
     return
   }
 

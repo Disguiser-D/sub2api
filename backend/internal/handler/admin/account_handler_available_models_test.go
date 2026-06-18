@@ -38,11 +38,13 @@ func setupAvailableModelsRouter(adminSvc service.AdminService) *gin.Engine {
 }
 
 type syncUpstreamHTTPUpstream struct {
-	resp *http.Response
-	err  error
+	resp    *http.Response
+	err     error
+	lastReq *http.Request
 }
 
 func (u *syncUpstreamHTTPUpstream) Do(req *http.Request, proxyURL string, accountID int64, accountConcurrency int) (*http.Response, error) {
+	u.lastReq = req
 	if u.err != nil {
 		return nil, u.err
 	}
@@ -62,11 +64,12 @@ func setupSyncUpstreamModelsRouter(adminSvc service.AdminService, upstream servi
 		nil,
 		nil,
 		upstream,
-		&config.Config{Security: config.SecurityConfig{URLAllowlist: config.URLAllowlistConfig{Enabled: false}}},
+		&config.Config{Security: config.SecurityConfig{URLAllowlist: config.URLAllowlistConfig{Enabled: false, AllowInsecureHTTP: true}}},
 		nil,
 	)
 	handler := NewAccountHandler(adminSvc, nil, nil, nil, nil, nil, nil, accountTestSvc, nil, nil, nil, nil, nil)
 	router.POST("/api/v1/admin/accounts/:id/models/sync-upstream", handler.SyncUpstreamModels)
+	router.POST("/api/v1/admin/accounts/models/sync-upstream-preview", handler.SyncUpstreamModelsPreview)
 	return router
 }
 
@@ -204,6 +207,39 @@ func TestAccountHandlerGetAvailableModels_VolcengineMappingUsesRequestedModels(t
 	require.Contains(t, rec.Body.String(), "doubao-seed-2.0-lite")
 }
 
+func TestAccountHandlerGetAvailableModels_QwenWebUsesMappedModels(t *testing.T) {
+	svc := &availableModelsAdminService{
+		stubAdminService: newStubAdminService(),
+		account: service.Account{
+			ID:       48,
+			Name:     "qwen-web",
+			Platform: service.PlatformAlibaba,
+			Type:     service.AccountTypeCookie,
+			Status:   service.StatusActive,
+			Credentials: map[string]any{
+				"cookies": []map[string]any{{"name": "token", "value": "secret"}},
+				"model_mapping": map[string]any{
+					"qwen3.6-plus": "qwen3.6-plus",
+					"qwen-max":     "qwen-max",
+				},
+			},
+			Extra: map[string]any{
+				"alibaba_account_type": "qwen_web",
+			},
+		},
+	}
+	router := setupAvailableModelsRouter(svc)
+
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/admin/accounts/48/models", nil)
+	router.ServeHTTP(rec, req)
+
+	require.Equal(t, http.StatusOK, rec.Code)
+	require.Contains(t, rec.Body.String(), "qwen3.6-plus")
+	require.Contains(t, rec.Body.String(), "qwen-max")
+	require.NotContains(t, rec.Body.String(), "claude-sonnet")
+}
+
 func TestAccountHandlerSyncUpstreamModels_ConfigErrorReturnsBadRequest(t *testing.T) {
 	svc := &availableModelsAdminService{
 		stubAdminService: newStubAdminService(),
@@ -226,6 +262,44 @@ func TestAccountHandlerSyncUpstreamModels_ConfigErrorReturnsBadRequest(t *testin
 
 	require.Equal(t, http.StatusBadRequest, rec.Code)
 	require.Contains(t, rec.Body.String(), "No OpenAI API key is available")
+}
+
+func TestAccountHandlerSyncUpstreamModelsPreview_QwenWebUsesLiveModelsEndpoint(t *testing.T) {
+	var sawRequest bool
+	var server *httptest.Server
+	server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		require.Equal(t, "/api/v2/models/", r.URL.Path)
+		require.Equal(t, "application/json", r.Header.Get("Accept"))
+		require.Equal(t, server.URL, r.Header.Get("Origin"))
+		require.Equal(t, server.URL+"/", r.Header.Get("Referer"))
+		require.Equal(t, service.QwenWebClientVersion, r.Header.Get("Version"))
+		require.Equal(t, "web", r.Header.Get("source"))
+		require.Equal(t, "token=secret", r.Header.Get("Cookie"))
+		sawRequest = true
+
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"success":true,"data":{"data":[{"id":"qwen3.7-plus"},{"id":"qwen3.7-max"}]}}`))
+	}))
+	defer server.Close()
+
+	upstream := &syncUpstreamHTTPUpstream{}
+	router := setupSyncUpstreamModelsRouter(newStubAdminService(), upstream)
+
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/admin/accounts/models/sync-upstream-preview", strings.NewReader(`{
+		"platform":"alibaba",
+		"type":"cookie",
+		"base_url":"`+server.URL+`",
+		"cookies":[{"name":"token","value":"secret"}]
+	}`))
+	req.Header.Set("Content-Type", "application/json")
+	router.ServeHTTP(rec, req)
+
+	require.Equal(t, http.StatusOK, rec.Code)
+	require.Contains(t, rec.Body.String(), "qwen3.7-plus")
+	require.Contains(t, rec.Body.String(), "qwen3.7-max")
+	require.True(t, sawRequest)
+	require.Nil(t, upstream.lastReq)
 }
 
 func TestAccountHandlerSyncUpstreamModels_UpstreamErrorDoesNotExposeBody(t *testing.T) {

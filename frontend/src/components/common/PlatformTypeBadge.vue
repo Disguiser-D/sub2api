@@ -77,6 +77,7 @@ const platformLabel = computed(() => {
   if (props.platform === 'openai') return 'OpenAI'
   if (props.platform === 'antigravity') return 'Antigravity'
   if (props.platform === 'volcengine') return 'Volcengine'
+  if (props.platform === 'alibaba') return 'Alibaba'
   return 'Gemini'
 })
 
@@ -92,6 +93,8 @@ const typeLabel = computed(() => {
       return 'AWS'
     case 'service_account':
       return 'Vertex'
+    case 'cookie':
+      return 'Cookie'
     default:
       return props.type
   }
@@ -130,6 +133,9 @@ const platformClass = computed(() => {
   if (props.platform === 'volcengine') {
     return 'bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-400'
   }
+  if (props.platform === 'alibaba') {
+    return 'bg-teal-100 text-teal-700 dark:bg-teal-900/30 dark:text-teal-400'
+  }
   return 'bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-400'
 })
 
@@ -145,6 +151,9 @@ const typeClass = computed(() => {
   }
   if (props.platform === 'volcengine') {
     return 'bg-red-100 text-red-600 dark:bg-red-900/30 dark:text-red-400'
+  }
+  if (props.platform === 'alibaba') {
+    return 'bg-teal-100 text-teal-600 dark:bg-teal-900/30 dark:text-teal-400'
   }
   return 'bg-blue-100 text-blue-600 dark:bg-blue-900/30 dark:text-blue-400'
 })

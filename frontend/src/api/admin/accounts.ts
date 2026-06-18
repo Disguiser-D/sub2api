@@ -503,7 +503,9 @@ export interface SyncUpstreamPreviewParams {
   platform: string
   type: string
   base_url?: string
-  api_key: string
+  api_key?: string
+  cookies?: unknown
+  cookie?: string
 }
 
 /**

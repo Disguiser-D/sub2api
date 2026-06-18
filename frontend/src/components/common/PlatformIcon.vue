@@ -23,6 +23,10 @@
   <svg v-else-if="platform === 'volcengine'" :class="sizeClass" viewBox="0 0 24 24" fill="currentColor">
     <path d="M12 2 2 22h20L12 2zm0 4.5 7 13.5H5l7-13.5z" />
   </svg>
+  <!-- Alibaba/Qwen logo (hexagon mark) -->
+  <svg v-else-if="platform === 'alibaba'" :class="sizeClass" viewBox="0 0 24 24" fill="currentColor">
+    <path d="M12 2.5 20.2 7v10L12 21.5 3.8 17V7L12 2.5Zm0 3.1L6.5 8.7v6.6l5.5 3.1 5.5-3.1V8.7L12 5.6Zm-3.5 5.1h7v2.6h-7v-2.6Z" />
+  </svg>
   <!-- Fallback: generic platform icon -->
   <svg v-else :class="sizeClass" fill="currentColor" viewBox="0 0 24 24">
     <path

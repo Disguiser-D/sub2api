@@ -1748,7 +1748,13 @@ func (s *adminServiceImpl) GetGroupModelsListCandidates(ctx context.Context, id 
 		if acc.Platform != platform {
 			continue
 		}
-		for model := range acc.GetModelMapping() {
+		models := make([]string, 0)
+		if mapping := acc.GetModelMapping(); len(mapping) > 0 {
+			for model := range mapping {
+				models = append(models, model)
+			}
+		}
+		for _, model := range models {
 			model = strings.TrimSpace(model)
 			if model == "" {
 				continue
@@ -1780,6 +1786,8 @@ func defaultModelsListCandidateIDs(platform string) []string {
 			ids = append(ids, model.ID)
 		}
 		return ids
+	case PlatformAlibaba:
+		return nil
 	default:
 		ids := make([]string, 0, len(claude.DefaultModels))
 		for _, model := range claude.DefaultModels {
@@ -2570,6 +2578,10 @@ func (s *adminServiceImpl) GetAccountsByIDs(ctx context.Context, ids []int64) ([
 }
 
 func (s *adminServiceImpl) CreateAccount(ctx context.Context, input *CreateAccountInput) (*Account, error) {
+	if err := ValidateSupportedAlibabaAccount(input.Platform, input.Type, input.Credentials, input.Extra); err != nil {
+		return nil, err
+	}
+
 	// 绑定分组
 	groupIDs := input.GroupIDs
 	// 如果没有指定分组,自动绑定对应平台的默认分组
@@ -2768,6 +2780,10 @@ func (s *adminServiceImpl) UpdateAccount(ctx context.Context, id int64, input *U
 	}
 	if input.AutoPauseOnExpired != nil {
 		account.AutoPauseOnExpired = *input.AutoPauseOnExpired
+	}
+
+	if err := ValidateSupportedAlibabaAccount(account.Platform, account.Type, account.Credentials, account.Extra); err != nil {
+		return nil, err
 	}
 
 	// 先验证分组是否存在（在任何写操作之前）

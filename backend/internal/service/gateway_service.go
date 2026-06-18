@@ -3867,6 +3867,12 @@ func (s *GatewayService) isModelSupportedByAccount(account *Account, requestedMo
 		}
 		return IsVolcengineSupportedModel(strings.TrimSpace(requestedModel))
 	}
+	if account.IsAlibabaQwenWeb() {
+		if strings.TrimSpace(requestedModel) == "" {
+			return false
+		}
+		return len(account.GetModelMapping()) > 0 && account.IsModelSupported(requestedModel)
+	}
 	// OpenAI 透传模式：仅替换认证，允许所有模型
 	if account.Platform == PlatformOpenAI && account.IsOpenAIPassthroughEnabled() {
 		return true

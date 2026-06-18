@@ -1873,6 +1873,7 @@ export default {
         usageOpenAI: 'Usage (OpenAI)',
         usageGemini: 'Usage (Gemini)',
         usageAntigravity: 'Usage (Antigravity)',
+        usageAlibaba: 'Usage (Alibaba)',
         concurrency: 'Concurrency',
         status: 'Status',
         lastActive: 'Last Active',
@@ -2215,6 +2216,7 @@ export default {
         gemini: 'Gemini',
         antigravity: 'Antigravity',
         volcengine: 'Volcengine',
+        alibaba: 'Alibaba',
       },
       deleteConfirm:
         "Are you sure you want to delete '{name}'? All associated API keys will no longer belong to any group.",
@@ -3490,6 +3492,27 @@ export default {
         webSearchEnabled: 'Enabled',
         webSearchDisabled: 'Disabled',
       },
+      alibaba: {
+        qwenWebTitle: 'Qwen Web',
+        qwenWebDesc: 'Use browser cookies from chat.qwen.ai',
+        aliyunTitle: 'Alibaba Cloud',
+        aliyunDesc: 'Not implemented yet',
+        aliyunNotImplemented: 'Alibaba Cloud account type is not implemented yet',
+        baseUrlHint: 'Qwen Web URL. Default: https://chat.qwen.ai',
+        defaultModel: 'Default Model',
+        chatMode: 'chat_mode',
+        chatType: 'chat_type',
+        cookiesJson: 'Cookies JSON *',
+        cookiesJsonOptional: 'Cookies JSON',
+        cookiesPlaceholder:
+          'cookies.json array with name, value, domain, and path fields',
+        cookiesEditPlaceholder:
+          'Leave empty to keep cookies unchanged. Paste a new cookies.json array to replace.',
+        cookiesHint: 'Prefer a browser-exported cookies.json array. Raw Cookie strings are also accepted.',
+        cookiesEditHint: 'Saved cookies are not displayed on edit. Leave empty to keep them; entering a new JSON array or raw Cookie string replaces them.',
+        cookiesInvalid: 'Invalid cookies. Paste a cookies.json array or a raw Cookie string.',
+        rawCookieAccepted: 'Parsed as a raw Cookie string. A cookies.json array is recommended.'
+      },
       modelRestriction: 'Model Restriction (Optional)',
       modelWhitelist: 'Model Whitelist',
       modelMapping: 'Model Mapping',
@@ -3497,6 +3520,7 @@ export default {
       mapRequestModels:
         'Map request models to actual models. Left is the requested model, right is the actual model sent to API.',
       selectedModels: 'Selected {count} model(s)',
+      pleaseSelectAtLeastOneModel: 'Select at least one model',
       supportsAllModels: '(supports all models)',
       requestModel: 'Request model',
       actualModel: 'Actual model',

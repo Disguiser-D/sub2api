@@ -99,7 +99,7 @@ type CreateAccountRequest struct {
 	Name                    string         `json:"name" binding:"required"`
 	Notes                   *string        `json:"notes"`
 	Platform                string         `json:"platform" binding:"required"`
-	Type                    string         `json:"type" binding:"required,oneof=oauth setup-token apikey upstream bedrock service_account"`
+	Type                    string         `json:"type" binding:"required,oneof=oauth setup-token apikey upstream bedrock service_account cookie"`
 	Credentials             map[string]any `json:"credentials" binding:"required"`
 	Extra                   map[string]any `json:"extra"`
 	ProxyID                 *int64         `json:"proxy_id"`
@@ -118,7 +118,7 @@ type CreateAccountRequest struct {
 type UpdateAccountRequest struct {
 	Name                    string         `json:"name"`
 	Notes                   *string        `json:"notes"`
-	Type                    string         `json:"type" binding:"omitempty,oneof=oauth setup-token apikey upstream bedrock service_account"`
+	Type                    string         `json:"type" binding:"omitempty,oneof=oauth setup-token apikey upstream bedrock service_account cookie"`
 	Credentials             map[string]any `json:"credentials"`
 	Extra                   map[string]any `json:"extra"`
 	ProxyID                 *int64         `json:"proxy_id"`
@@ -198,6 +198,22 @@ func volcengineAvailableModels(account *service.Account) []modelOption {
 			}
 			sort.Strings(ids)
 		}
+	}
+
+	models := make([]modelOption, 0, len(ids))
+	for _, id := range ids {
+		models = append(models, modelOption{ID: id, Type: "model", DisplayName: id})
+	}
+	return models
+}
+
+func qwenWebAvailableModels(account *service.Account) []modelOption {
+	ids := make([]string, 0)
+	if account != nil {
+		for requestedModel := range account.GetModelMapping() {
+			ids = append(ids, requestedModel)
+		}
+		sort.Strings(ids)
 	}
 
 	models := make([]modelOption, 0, len(ids))
@@ -2139,6 +2155,13 @@ func (h *AccountHandler) GetAvailableModels(c *gin.Context) {
 		return
 	}
 
+	// Handle Alibaba Qwen Web accounts: expose the Qwen Web default/mapped models
+	// instead of falling through to Claude defaults.
+	if account.IsAlibabaQwenWeb() {
+		response.Success(c, qwenWebAvailableModels(account))
+		return
+	}
+
 	// Handle Claude/Anthropic accounts
 	// For OAuth and Setup-Token accounts: return default models
 	if account.IsOAuth() {
@@ -2229,7 +2252,9 @@ func (h *AccountHandler) SyncUpstreamModelsPreview(c *gin.Context) {
 		Platform string `json:"platform" binding:"required"`
 		Type     string `json:"type" binding:"required"`
 		BaseURL  string `json:"base_url"`
-		APIKey   string `json:"api_key" binding:"required"`
+		APIKey   string `json:"api_key"`
+		Cookies  any    `json:"cookies"`
+		Cookie   string `json:"cookie"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		response.BadRequest(c, "Invalid request: "+err.Error())
@@ -2243,6 +2268,15 @@ func (h *AccountHandler) SyncUpstreamModelsPreview(c *gin.Context) {
 			"api_key":  req.APIKey,
 			"base_url": req.BaseURL,
 		},
+	}
+	if req.Cookies != nil {
+		tempAccount.Credentials["cookies"] = req.Cookies
+	}
+	if strings.TrimSpace(req.Cookie) != "" {
+		tempAccount.Credentials["cookie"] = req.Cookie
+	}
+	if req.Platform == service.PlatformAlibaba && req.Type == service.AccountTypeCookie {
+		tempAccount.Extra = map[string]any{"alibaba_account_type": "qwen_web"}
 	}
 
 	if h.accountTestService == nil {
