@@ -68,6 +68,7 @@ type qwenWebCompletionRequest struct {
 
 type qwenWebCompletionResult struct {
 	Answer       string
+	Thinking     string
 	RequestID    string
 	ResponseID   string
 	FinishReason string
@@ -76,26 +77,30 @@ type qwenWebCompletionResult struct {
 }
 
 type qwenWebStreamChunk struct {
-	Content      string
-	Done         bool
-	FinishReason string
+	Content         string
+	ThinkingContent string
+	Done            bool
+	FinishReason    string
 }
 
 type qwenWebSSEEvent struct {
-	Content      string
-	Finished     bool
-	Stopped      bool
-	Error        string
-	ChatID       string
-	ParentID     string
-	ResponseID   string
-	FinishReason string
-	SawAnswer    bool
-	SawThinking  bool
+	Content          string
+	ThinkingContent  string
+	ThinkingSnapshot bool
+	Finished         bool
+	Stopped          bool
+	Error            string
+	ChatID           string
+	ParentID         string
+	ResponseID       string
+	FinishReason     string
+	SawAnswer        bool
+	SawThinking      bool
 }
 
 type qwenWebChatAnswer struct {
 	Answer       string
+	Thinking     string
 	Done         bool
 	FinishReason string
 	IsStop       bool
@@ -449,7 +454,11 @@ func (c *qwenWebClient) StreamCompletion(
 	base := account.GetQwenWebBaseURL()
 	payload := buildQwenWebCompletionPayload(chatID, prompt, model, account.GetQwenWebChatMode(), account.GetQwenWebChatType())
 	headers := qwenWebCompletionHeaders(base, chatID)
-	resp, err := c.client.R().
+	streamClient := c.streamCompletionClient()
+	if streamClient == nil {
+		return nil, errors.New("qwen web client is nil")
+	}
+	resp, err := streamClient.R().
 		SetContext(ctx).
 		DisableAutoReadResponse().
 		SetHeaders(headers).
@@ -475,6 +484,8 @@ func (c *qwenWebClient) StreamCompletion(
 
 	result := &qwenWebCompletionResult{RequestID: resp.Header.Get("x-request-id")}
 	var answer strings.Builder
+	var thinking strings.Builder
+	thinkingSnapshot := ""
 	streamFinished := false
 	sawDoneSentinel := false
 	streamFinishReason := ""
@@ -509,6 +520,22 @@ func (c *qwenWebClient) StreamCompletion(
 		if event.FinishReason != "" {
 			streamFinishReason = event.FinishReason
 		}
+		thinkingContent := qwenWebThinkingDelta(event, &thinkingSnapshot)
+		if thinkingContent != "" {
+			thinking.WriteString(thinkingContent)
+			if result.FirstTokenMs == nil {
+				ms := 0
+				result.FirstTokenMs = &ms
+			}
+			if onChunk != nil {
+				if err := onChunk(qwenWebStreamChunk{ThinkingContent: thinkingContent}); err != nil {
+					result.Answer = answer.String()
+					result.Thinking = thinking.String()
+					result.ResponseID = responseID
+					return result, err
+				}
+			}
+		}
 		if event.Content != "" {
 			answer.WriteString(event.Content)
 			if result.FirstTokenMs == nil {
@@ -518,6 +545,7 @@ func (c *qwenWebClient) StreamCompletion(
 			if onChunk != nil {
 				if err := onChunk(qwenWebStreamChunk{Content: event.Content}); err != nil {
 					result.Answer = answer.String()
+					result.Thinking = thinking.String()
 					result.ResponseID = responseID
 					return result, err
 				}
@@ -529,6 +557,7 @@ func (c *qwenWebClient) StreamCompletion(
 		}
 	}
 	result.Answer = answer.String()
+	result.Thinking = thinking.String()
 	result.ResponseID = responseID
 	streamErr := scanner.Err()
 	if streamErr != nil || !streamFinished || result.Answer == "" {
@@ -550,6 +579,28 @@ func (c *qwenWebClient) StreamCompletion(
 		}
 		result.ResponseID = recovered.MessageID
 		result.FinishReason = qwenWebFinishReasonToOpenAI(recovered.FinishReason)
+		recoveredThinking := recovered.Thinking
+		currentThinking := result.Thinking
+		switch {
+		case recoveredThinking == "":
+		case currentThinking == "":
+			result.Thinking = recoveredThinking
+			if onChunk != nil {
+				if err := onChunk(qwenWebStreamChunk{ThinkingContent: recoveredThinking}); err != nil {
+					return result, err
+				}
+			}
+		case strings.HasPrefix(recoveredThinking, currentThinking):
+			suffix := strings.TrimPrefix(recoveredThinking, currentThinking)
+			result.Thinking = recoveredThinking
+			if onChunk != nil && suffix != "" {
+				if err := onChunk(qwenWebStreamChunk{ThinkingContent: suffix}); err != nil {
+					return result, err
+				}
+			}
+		case onChunk == nil:
+			result.Thinking = recoveredThinking
+		}
 		current := result.Answer
 		switch {
 		case current == "":
@@ -592,6 +643,41 @@ func (c *qwenWebClient) StreamCompletion(
 		}
 	}
 	return result, nil
+}
+
+func (c *qwenWebClient) streamCompletionClient() *req.Client {
+	if c == nil || c.client == nil {
+		return nil
+	}
+	// req/v3 defaults http.Client.Timeout to 2 minutes, which cancels long SSE
+	// reads while Qwen Web is still generating. Keep the shared transport so
+	// this does not create a separate connection pool per completion request.
+	streamClient := c.client.Clone()
+	streamClient.Transport = c.client.Transport
+	streamClient.GetClient().Transport = c.client.GetClient().Transport
+	return streamClient.SetTimeout(0)
+}
+
+func qwenWebThinkingDelta(event qwenWebSSEEvent, previousSnapshot *string) string {
+	if event.ThinkingContent == "" {
+		return ""
+	}
+	if !event.ThinkingSnapshot || previousSnapshot == nil {
+		return event.ThinkingContent
+	}
+	previous := *previousSnapshot
+	current := event.ThinkingContent
+	*previousSnapshot = current
+	switch {
+	case previous == "":
+		return current
+	case current == previous:
+		return ""
+	case strings.HasPrefix(current, previous):
+		return strings.TrimPrefix(current, previous)
+	default:
+		return current
+	}
 }
 
 func (c *qwenWebClient) FetchChatAnswer(ctx context.Context, account *Account, chatID string, headers map[string]string) (string, error) {
@@ -832,7 +918,8 @@ func parseQwenWebSSEData(data []byte) qwenWebSSEEvent {
 	if !ok {
 		return parsed
 	}
-	var b strings.Builder
+	var answerBuilder strings.Builder
+	var thinkingBuilder strings.Builder
 	for _, choiceRaw := range choices {
 		choice, ok := choiceRaw.(map[string]any)
 		if !ok {
@@ -851,19 +938,26 @@ func parseQwenWebSSEData(data []byte) qwenWebSSEEvent {
 		if phase == "answer" {
 			parsed.SawAnswer = true
 			if content != "" {
-				b.WriteString(content)
+				answerBuilder.WriteString(content)
 			}
 			if status == "finished" {
 				parsed.Finished = true
 			}
 		} else if strings.Contains(strings.ToLower(phase), "thinking") {
 			parsed.SawThinking = true
+			if summary := qwenThinkingSummaryFromMap(delta); summary != "" {
+				thinkingBuilder.WriteString(summary)
+				parsed.ThinkingSnapshot = true
+			} else if content != "" {
+				thinkingBuilder.WriteString(content)
+			}
 		}
 		if reason := cleanQwenString(firstNonEmptyAny(delta["finished_reason"], delta["finish_reason"])); reason != "" {
 			parsed.FinishReason = reason
 		}
 	}
-	parsed.Content = b.String()
+	parsed.Content = answerBuilder.String()
+	parsed.ThinkingContent = thinkingBuilder.String()
 	return parsed
 }
 
@@ -1121,20 +1215,35 @@ func extractQwenChatAnswerFromMessage(raw any) qwenWebChatAnswer {
 		MessageID:    cleanQwenString(firstNonEmptyAny(msg["id"], msg["message_id"], msg["response_id"])),
 	}
 	if list, ok := msg["content_list"].([]any); ok {
-		var b strings.Builder
+		var answerBuilder strings.Builder
+		var thinkingBuilder strings.Builder
 		for _, itemRaw := range list {
 			item, ok := itemRaw.(map[string]any)
 			if !ok {
 				continue
 			}
-			if strings.TrimSpace(fmt.Sprint(item["phase"])) == "answer" {
-				if content, ok := item["content"].(string); ok && content != "" {
-					b.WriteString(content)
+			content := qwenContentString(item["content"])
+			phase := strings.TrimSpace(fmt.Sprint(item["phase"]))
+			switch {
+			case phase == "answer":
+				if content != "" {
+					answerBuilder.WriteString(content)
+				}
+			case strings.Contains(strings.ToLower(phase), "thinking"):
+				if summary := qwenThinkingSummaryFromMap(item); summary != "" {
+					thinkingBuilder.WriteString(summary)
+				} else if content != "" {
+					thinkingBuilder.WriteString(content)
 				}
 			}
 		}
-		if b.Len() > 0 {
-			answer.Answer = b.String()
+		if thinkingBuilder.Len() > 0 {
+			answer.Thinking = thinkingBuilder.String()
+		}
+		if answerBuilder.Len() > 0 {
+			answer.Answer = answerBuilder.String()
+		}
+		if answer.Answer != "" || answer.Thinking != "" {
 			return answer
 		}
 	}
@@ -1153,6 +1262,51 @@ func qwenContentString(raw any) string {
 	default:
 		return fmt.Sprint(v)
 	}
+}
+
+func qwenThinkingSummaryFromMap(raw map[string]any) string {
+	extra, ok := raw["extra"].(map[string]any)
+	if !ok {
+		return ""
+	}
+	parts := qwenSummaryContentStrings(extra["summary_thought"])
+	if len(parts) == 0 {
+		parts = qwenSummaryContentStrings(extra["summary_title"])
+	}
+	return strings.Join(parts, "\n")
+}
+
+func qwenSummaryContentStrings(raw any) []string {
+	block, ok := raw.(map[string]any)
+	if !ok {
+		return nil
+	}
+	content := block["content"]
+	switch v := content.(type) {
+	case []any:
+		parts := make([]string, 0, len(v))
+		for _, item := range v {
+			text := cleanQwenString(item)
+			if text != "" {
+				parts = append(parts, text)
+			}
+		}
+		return parts
+	case []string:
+		parts := make([]string, 0, len(v))
+		for _, item := range v {
+			text := strings.TrimSpace(item)
+			if text != "" {
+				parts = append(parts, text)
+			}
+		}
+		return parts
+	case string:
+		if text := strings.TrimSpace(v); text != "" {
+			return []string{text}
+		}
+	}
+	return nil
 }
 
 func qwenBool(raw any) bool {
@@ -1318,10 +1472,10 @@ func (s *GatewayService) ForwardQwenWebFromChatCompletions(ctx context.Context, 
 	if err != nil {
 		return nil, s.handleQwenWebForwardError(ctx, c, account, err, req.UpstreamModel)
 	}
-	writeQwenWebBufferedChatCompletion(c, req, result.Answer, result.FinishReason)
+	writeQwenWebBufferedChatCompletion(c, req, result.Answer, result.Thinking, result.FinishReason)
 	return &ForwardResult{
 		RequestID:     result.RequestID,
-		Usage:         estimateQwenUsage(req.Prompt, result.Answer),
+		Usage:         estimateQwenUsage(req.Prompt, qwenCompletionUsageText(result.Answer, result.Thinking)),
 		Model:         req.OriginalModel,
 		UpstreamModel: req.UpstreamModel,
 		Stream:        false,
@@ -1342,6 +1496,7 @@ func (s *GatewayService) forwardQwenWebStreaming(
 	created := time.Now().Unix()
 	firstChunk := true
 	var answer strings.Builder
+	var thinking strings.Builder
 	var firstTokenMs *int
 	onChunk := func(chunk qwenWebStreamChunk) error {
 		if firstChunk {
@@ -1350,6 +1505,12 @@ func (s *GatewayService) forwardQwenWebStreaming(
 			ms := int(time.Since(startTime).Milliseconds())
 			firstTokenMs = &ms
 			if err := writeQwenWebChatChunk(c, id, created, req.OriginalModel, "assistant", ""); err != nil {
+				return err
+			}
+		}
+		if chunk.ThinkingContent != "" {
+			thinking.WriteString(chunk.ThinkingContent)
+			if err := writeQwenWebChatReasoningChunk(c, id, created, req.OriginalModel, chunk.ThinkingContent); err != nil {
 				return err
 			}
 		}
@@ -1364,7 +1525,7 @@ func (s *GatewayService) forwardQwenWebStreaming(
 				return err
 			}
 			if req.IncludeUsage {
-				if err := writeQwenWebChatUsageChunk(c, id, created, req.OriginalModel, estimateQwenUsage(req.Prompt, answer.String())); err != nil {
+				if err := writeQwenWebChatUsageChunk(c, id, created, req.OriginalModel, estimateQwenUsage(req.Prompt, qwenCompletionUsageText(answer.String(), thinking.String()))); err != nil {
 					return err
 				}
 			}
@@ -1383,7 +1544,7 @@ func (s *GatewayService) forwardQwenWebStreaming(
 	}
 	return &ForwardResult{
 		RequestID:     result.RequestID,
-		Usage:         estimateQwenUsage(req.Prompt, result.Answer),
+		Usage:         estimateQwenUsage(req.Prompt, qwenCompletionUsageText(result.Answer, result.Thinking)),
 		Model:         req.OriginalModel,
 		UpstreamModel: req.UpstreamModel,
 		Stream:        true,
@@ -1399,10 +1560,17 @@ func setQwenWebStreamHeaders(c *gin.Context) {
 	c.Writer.Header().Set("X-Accel-Buffering", "no")
 }
 
-func writeQwenWebBufferedChatCompletion(c *gin.Context, req *qwenWebCompletionRequest, answer string, finishReason string) {
-	usage := estimateQwenUsage(req.Prompt, answer)
+func writeQwenWebBufferedChatCompletion(c *gin.Context, req *qwenWebCompletionRequest, answer string, thinking string, finishReason string) {
+	usage := estimateQwenUsage(req.Prompt, qwenCompletionUsageText(answer, thinking))
 	if strings.TrimSpace(finishReason) == "" {
 		finishReason = "stop"
+	}
+	message := gin.H{
+		"role":    "assistant",
+		"content": answer,
+	}
+	if thinking != "" {
+		message["reasoning_content"] = thinking
 	}
 	c.JSON(http.StatusOK, gin.H{
 		"id":      "chatcmpl_" + uuid.NewString(),
@@ -1411,16 +1579,23 @@ func writeQwenWebBufferedChatCompletion(c *gin.Context, req *qwenWebCompletionRe
 		"model":   req.OriginalModel,
 		"choices": []gin.H{
 			{
-				"index": 0,
-				"message": gin.H{
-					"role":    "assistant",
-					"content": answer,
-				},
+				"index":         0,
+				"message":       message,
 				"finish_reason": finishReason,
 			},
 		},
 		"usage": qwenUsageJSON(usage),
 	})
+}
+
+func qwenCompletionUsageText(answer string, thinking string) string {
+	if thinking == "" {
+		return answer
+	}
+	if answer == "" {
+		return thinking
+	}
+	return thinking + answer
 }
 
 func writeQwenWebChatChunk(c *gin.Context, id string, created int64, model string, role string, content string) error {
@@ -1430,6 +1605,20 @@ func writeQwenWebChatChunk(c *gin.Context, id string, created int64, model strin
 	}
 	if content != "" {
 		delta["content"] = content
+	}
+	return writeQwenWebSSE(c, gin.H{
+		"id":      id,
+		"object":  "chat.completion.chunk",
+		"created": created,
+		"model":   model,
+		"choices": []gin.H{{"index": 0, "delta": delta, "finish_reason": nil}},
+	})
+}
+
+func writeQwenWebChatReasoningChunk(c *gin.Context, id string, created int64, model string, thinking string) error {
+	delta := gin.H{}
+	if thinking != "" {
+		delta["reasoning_content"] = thinking
 	}
 	return writeQwenWebSSE(c, gin.H{
 		"id":      id,
@@ -1623,6 +1812,9 @@ func (s *AccountTestService) testQwenWebAccountConnection(c *gin.Context, accoun
 	}
 	s.sendEvent(c, TestEvent{Type: "status", Status: "streaming", Text: "Requesting Qwen Web completion...", Model: model})
 	result, err := client.StreamCompletion(ctx, account, chatID, testPrompt, model, func(chunk qwenWebStreamChunk) error {
+		if chunk.ThinkingContent != "" {
+			s.sendEvent(c, TestEvent{Type: "reasoning", Text: chunk.ThinkingContent})
+		}
 		if chunk.Content != "" {
 			s.sendEvent(c, TestEvent{Type: "content", Text: chunk.Content})
 		}

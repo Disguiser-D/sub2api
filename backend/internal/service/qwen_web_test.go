@@ -14,6 +14,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/imroc/req/v3"
 	"github.com/stretchr/testify/require"
+	"github.com/tidwall/gjson"
 )
 
 func restoreQwenWebPollIntervals(t *testing.T, intervals ...time.Duration) {
@@ -92,6 +93,7 @@ func TestQwenWebTimezoneHeaderMatchesBrowserFormat(t *testing.T) {
 func TestParseQwenWebSSEDataOnlyAnswerPhase(t *testing.T) {
 	event := parseQwenWebSSEData([]byte(`{"choices":[{"delta":{"phase":"thinking","content":"skip"}},{"delta":{"phase":"answer","content":"he"}}]}`))
 	require.Equal(t, "he", event.Content)
+	require.Equal(t, "skip", event.ThinkingContent)
 	require.False(t, event.Finished)
 	require.True(t, event.SawAnswer)
 	require.True(t, event.SawThinking)
@@ -104,6 +106,15 @@ func TestParseQwenWebSSEDataOnlyAnswerPhase(t *testing.T) {
 	event = parseQwenWebSSEData([]byte(`{"choices":[{"delta":{"phase":"answer","content":"llo","status":"finished"}}]}`))
 	require.Equal(t, "llo", event.Content)
 	require.True(t, event.Finished)
+}
+
+func TestParseQwenWebSSEDataExtractsThinkingSummary(t *testing.T) {
+	event := parseQwenWebSSEData([]byte(`{"choices":[{"delta":{"phase":"thinking_summary","content":"","extra":{"summary_thought":{"content":["first thought","second thought"]}}}}]}`))
+
+	require.Empty(t, event.Content)
+	require.Equal(t, "first thought\nsecond thought", event.ThinkingContent)
+	require.True(t, event.ThinkingSnapshot)
+	require.True(t, event.SawThinking)
 }
 
 func TestQwenPromptFromChatMessagesRejectsNonText(t *testing.T) {
@@ -238,7 +249,11 @@ func TestQwenWebStreamCompletionUsesLiveSSEBody(t *testing.T) {
 	}
 
 	var chunks []string
+	var thinkingChunks []string
 	result, err := client.StreamCompletion(context.Background(), account, "chat_123", "hi", "qwen3.6-plus", func(chunk qwenWebStreamChunk) error {
+		if chunk.ThinkingContent != "" {
+			thinkingChunks = append(thinkingChunks, chunk.ThinkingContent)
+		}
 		if chunk.Content != "" {
 			chunks = append(chunks, chunk.Content)
 		}
@@ -247,7 +262,21 @@ func TestQwenWebStreamCompletionUsesLiveSSEBody(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, seenRequest)
 	require.Equal(t, "hello world", result.Answer)
+	require.Equal(t, "skip", result.Thinking)
+	require.Equal(t, []string{"skip"}, thinkingChunks)
 	require.Equal(t, []string{"hello", " world"}, chunks)
+}
+
+func TestQwenWebStreamCompletionClientDisablesTotalTimeout(t *testing.T) {
+	client := &qwenWebClient{client: req.C()}
+
+	streamClient := client.streamCompletionClient()
+
+	require.NotNil(t, streamClient)
+	require.Equal(t, 2*time.Minute, client.client.GetClient().Timeout)
+	require.Zero(t, streamClient.GetClient().Timeout)
+	require.Same(t, client.client.Transport, streamClient.Transport)
+	require.Same(t, client.client.GetClient().Transport, streamClient.GetClient().Transport)
 }
 
 func TestQwenWebAccountTestSendsStreamingHeadersAndStartEvent(t *testing.T) {
@@ -297,6 +326,106 @@ func TestQwenWebAccountTestSendsStreamingHeadersAndStartEvent(t *testing.T) {
 	require.Contains(t, body, `"type":"content","text":" world"`)
 	require.Contains(t, body, `"type":"test_complete","text":"hello world","model":"qwen3.6-plus","success":true`)
 	require.Less(t, strings.Index(body, `"type":"test_start"`), strings.Index(body, `"type":"content","text":"hello"`))
+}
+
+func TestForwardQwenWebStreamingEmitsReasoningContent(t *testing.T) {
+	qwenWebClientCache.Clear()
+	t.Cleanup(qwenWebClientCache.Clear)
+	gin.SetMode(gin.TestMode)
+
+	var server *httptest.Server
+	server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v2/chats/new":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"data":{"id":"chat_123"}}`))
+		case "/api/v2/chat/completions":
+			w.Header().Set("Content-Type", "text/event-stream")
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte("data: {\"response.created\":{\"chat_id\":\"chat_123\",\"response_id\":\"assistant_123\"}}\n\n"))
+			_, _ = w.Write([]byte("data: {\"choices\":[{\"delta\":{\"phase\":\"thinking_summary\",\"content\":\"\",\"extra\":{\"summary_thought\":{\"content\":[\"think first\"]}}}}]}\n\n"))
+			_, _ = w.Write([]byte("data: {\"choices\":[{\"delta\":{\"phase\":\"thinking_summary\",\"content\":\"\",\"extra\":{\"summary_thought\":{\"content\":[\"think first\",\"think second\"]}}}}]}\n\n"))
+			_, _ = w.Write([]byte("data: {\"choices\":[{\"delta\":{\"phase\":\"thinking_summary\",\"content\":\"\",\"extra\":{\"summary_thought\":{\"content\":[\"think first\",\"think second\"]}}}}]}\n\n"))
+			_, _ = w.Write([]byte("data: {\"choices\":[{\"delta\":{\"phase\":\"answer\",\"content\":\"final answer\",\"status\":\"finished\"}}]}\n\n"))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+
+	rec := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(rec)
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+	account := &Account{
+		ID:       1001,
+		Name:     "qwen",
+		Platform: PlatformAlibaba,
+		Type:     AccountTypeCookie,
+		Credentials: map[string]any{
+			"base_url": server.URL,
+			"cookies":  []qwenWebCookie{{Name: "token", Value: "secret"}},
+		},
+		Extra: map[string]any{"alibaba_account_type": "qwen_web"},
+	}
+	body := []byte(`{"model":"qwen3.6-plus","stream":true,"stream_options":{"include_usage":true},"messages":[{"role":"user","content":"hi"}]}`)
+
+	result, err := (&GatewayService{}).ForwardQwenWebFromChatCompletions(context.Background(), c, account, body)
+
+	require.NoError(t, err)
+	require.NotNil(t, result)
+	require.True(t, result.Stream)
+	require.Equal(t, "text/event-stream", rec.Header().Get("Content-Type"))
+	require.Contains(t, rec.Body.String(), `"reasoning_content":"think first"`)
+	require.Contains(t, rec.Body.String(), `think second`)
+	require.Contains(t, rec.Body.String(), `"content":"final answer"`)
+	require.Contains(t, rec.Body.String(), `data: [DONE]`)
+}
+
+func TestForwardQwenWebNonStreamingIncludesReasoningContent(t *testing.T) {
+	qwenWebClientCache.Clear()
+	t.Cleanup(qwenWebClientCache.Clear)
+	gin.SetMode(gin.TestMode)
+
+	var server *httptest.Server
+	server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v2/chats/new":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"data":{"id":"chat_123"}}`))
+		case "/api/v2/chat/completions":
+			w.Header().Set("Content-Type", "text/event-stream")
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte("data: {\"choices\":[{\"delta\":{\"phase\":\"thinking_summary\",\"content\":\"\",\"extra\":{\"summary_thought\":{\"content\":[\"think first\"]}}}}]}\n\n"))
+			_, _ = w.Write([]byte("data: {\"choices\":[{\"delta\":{\"phase\":\"answer\",\"content\":\"final answer\",\"status\":\"finished\"}}]}\n\n"))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+
+	rec := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(rec)
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+	account := &Account{
+		ID:       1002,
+		Name:     "qwen",
+		Platform: PlatformAlibaba,
+		Type:     AccountTypeCookie,
+		Credentials: map[string]any{
+			"base_url": server.URL,
+			"cookies":  []qwenWebCookie{{Name: "token", Value: "secret"}},
+		},
+		Extra: map[string]any{"alibaba_account_type": "qwen_web"},
+	}
+	body := []byte(`{"model":"qwen3.6-plus","stream":false,"messages":[{"role":"user","content":"hi"}]}`)
+
+	result, err := (&GatewayService{}).ForwardQwenWebFromChatCompletions(context.Background(), c, account, body)
+
+	require.NoError(t, err)
+	require.NotNil(t, result)
+	require.False(t, result.Stream)
+	require.Equal(t, "think first", gjson.Get(rec.Body.String(), "choices.0.message.reasoning_content").String())
+	require.Equal(t, "final answer", gjson.Get(rec.Body.String(), "choices.0.message.content").String())
 }
 
 func TestQwenWebStreamCompletionRecoversPartialAnswerFromHistory(t *testing.T) {
@@ -389,6 +518,7 @@ func TestQwenWebStreamCompletionDoesNotAcceptFinishedReasonWithoutDone(t *testin
 	require.NotNil(t, result)
 	require.False(t, result.Complete)
 	require.Empty(t, result.Answer)
+	require.Equal(t, "still thinking", result.Thinking)
 }
 
 func TestQwenWebStreamCompletionPollsThroughMissingHistoryMessage(t *testing.T) {
@@ -467,6 +597,7 @@ func TestFetchQwenChatAnswerStateHandlesShareHistoryMessageList(t *testing.T) {
 
 	require.NoError(t, err)
 	require.Equal(t, "answer", answer.Answer)
+	require.Equal(t, "skip", answer.Thinking)
 	require.True(t, answer.Done)
 	require.Equal(t, "normal", answer.FinishReason)
 	require.Equal(t, "assistant_123", answer.MessageID)

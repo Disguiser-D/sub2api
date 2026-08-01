@@ -98,6 +98,11 @@
             {{ line.text }}
           </div>
 
+          <!-- Streaming Reasoning -->
+          <div v-if="streamingReasoning" class="whitespace-pre-wrap text-purple-300">
+            {{ streamingReasoning }}<span class="animate-pulse">_</span>
+          </div>
+
           <!-- Streaming Content -->
           <div v-if="streamingContent" class="text-green-400">
             {{ streamingContent }}<span class="animate-pulse">_</span>
@@ -277,6 +282,7 @@ const emit = defineEmits<{
 const terminalRef = ref<HTMLElement | null>(null)
 const status = ref<'idle' | 'connecting' | 'success' | 'error'>('idle')
 const outputLines = ref<OutputLine[]>([])
+const streamingReasoning = ref('')
 const streamingContent = ref('')
 const errorMessage = ref('')
 const availableModels = ref<ClaudeModel[]>([])
@@ -373,6 +379,7 @@ const loadAvailableModels = async () => {
 const resetState = () => {
   status.value = 'idle'
   outputLines.value = []
+  streamingReasoning.value = ''
   streamingContent.value = ''
   errorMessage.value = ''
   generatedImages.value = []
@@ -513,6 +520,13 @@ const handleEvent = (event: {
       }
       break
 
+    case 'reasoning':
+      if (event.text) {
+        streamingReasoning.value += event.text
+        scrollToBottom()
+      }
+      break
+
     case 'status':
       if (event.text) {
         addLine(event.text, 'text-cyan-300')
@@ -531,6 +545,10 @@ const handleEvent = (event: {
 
     case 'test_complete':
       // Move streaming content to output lines
+      if (streamingReasoning.value) {
+        addLine(streamingReasoning.value, 'text-purple-300')
+        streamingReasoning.value = ''
+      }
       if (streamingContent.value) {
         addLine(streamingContent.value, 'text-green-300')
         streamingContent.value = ''
@@ -546,6 +564,10 @@ const handleEvent = (event: {
     case 'error':
       status.value = 'error'
       errorMessage.value = event.error || 'Unknown error'
+      if (streamingReasoning.value) {
+        addLine(streamingReasoning.value, 'text-purple-300')
+        streamingReasoning.value = ''
+      }
       if (streamingContent.value) {
         addLine(streamingContent.value, 'text-green-300')
         streamingContent.value = ''
